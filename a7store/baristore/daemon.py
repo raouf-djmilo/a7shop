@@ -240,7 +240,12 @@ def run_daemon(token, edge_url=DEFAULT_EDGE_URL, progress_cb=None):
                 break
 
             if progress_cb is not None:
-                progress_cb(store.snapshot().get("task"))
+                snap_task = store.snapshot().get("task")
+                progress_cb(
+                    snap_task
+                    if snap_task
+                    else {"title": "A7Pass Engine Active", "step": "Listening for @A7Pass_bot"}
+                )
 
             # If a task is running, report throttled updates without hammering R2
             if store.busy():

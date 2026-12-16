@@ -1013,7 +1013,7 @@ tun:
 });
 
 app.get('/free/version.txt', () => {
-  return new Response('VERSION = "1.5.0"\n', {
+  return new Response('VERSION = "1.5.1"\n', {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1265,13 +1265,13 @@ app.get('/free/launch', (c) => {
   return c.html(
     buildBridgeLaunchHtml({
       title: `A7Pass — ${label}`,
-      subtitle: 'Tap Open when iOS asks to connect Clash Mi VPN and run A7Store automatically.',
+      subtitle: 'Tap Open when iOS asks to connect Clash Mi VPN and run A7Pass Engine automatically.',
       buttonLabel: `Launch ${label} Now`,
       deepLink,
       botUsername,
-      secondaryHref: 'shortcuts://',
-      secondaryLabel: 'Open Shortcuts App (if not added yet)',
-      hint: `Requires the "${shortcutName}" Shortcut in Apple Shortcuts. Tap the button above if it did not open automatically.`,
+      secondaryHref: 'https://apps.apple.com/app/a-shell-mini/id1543537943',
+      secondaryLabel: 'Missing a-Shell mini? Install Free on App Store',
+      hint: `Requires "${shortcutName}" in Apple Shortcuts (tip: use "Execute Long Command" to run silently in background without opening the terminal window).`,
     })
   );
 });
@@ -1333,8 +1333,8 @@ fi
 if [ "$ok" = 1 ]; then
   rm -rf "$APP.old"
   [ -d "$APP" ] && mv "$APP" "$APP.old"
-  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore"
-  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" || ok=0
+  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore" "$DOCS/.baristore/v150" "$DOCS/.baristore/v151"
+  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" && touch "$DOCS/.baristore/v151" || ok=0
   if [ "$ok" = 1 ]; then
     rm -rf "$APP.old"
   else
@@ -1347,7 +1347,7 @@ if [ "$ok" = 1 ]; then
   python3 "$DOCS/bin/a7store" --version
   echo ""
   echo "========================================================"
-  echo " A7Store v1.5.0 Ready! (Invisible Daemon + A7SHOP Repo)"
+  echo " A7Store v1.5.1 Ready! (Invisible Daemon + A7SHOP Repo)"
   echo " Return to @A7Pass_bot in Telegram & tap Connect Engine."
   echo "========================================================"
 fi

@@ -211,12 +211,13 @@ export function SignerView() {
     status: 'offline',
   });
   const [connectingBridge, setConnectingBridge] = useState(false);
+  const [bridgeTimedOut, setBridgeTimedOut] = useState(false);
   const [sendingBridgeCmd, setSendingBridgeCmd] = useState(false);
   const [activeInstallAppName, setActiveInstallAppName] = useState<string | null>(null);
   const lastCompletedTaskKeyRef = useRef<string>('');
   const [a7StoreReady, setA7StoreReady] = useState<boolean>(() => {
     try {
-      return localStorage.getItem('a7store_engine_ready') === '1';
+      return localStorage.getItem('a7store_v151_verified') === '1';
     } catch {
       return false;
     }
@@ -234,7 +235,7 @@ export function SignerView() {
   const markA7StoreReady = (ready: boolean) => {
     setA7StoreReady(ready);
     try {
-      localStorage.setItem('a7store_engine_ready', ready ? '1' : '0');
+      localStorage.setItem('a7store_v151_verified', ready ? '1' : '0');
     } catch {
       // ignore storage quota errors
     }
@@ -298,8 +299,9 @@ export function SignerView() {
   const shortcutsBounceUrl = `${edgeOrigin}/free/launch?target=shortcuts`;
   const sideStoreBounceUrl = `${edgeOrigin}/free/launch?target=sidestore`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
-  const daemonCmd = `a7store daemon ${bridgeToken} ${edgeOrigin}`;
-  const bridgeBootstrapCmd = `${freeInstallCmd} && ${daemonCmd}`;
+  // Self-healing command: auto-installs/upgrades v1.5.1 if missing, then starts background daemon immediately
+  const daemonCmd = `test -f "$HOME/Documents/.baristore/v151" || ${freeInstallCmd}; python3 "$HOME/Documents/bin/a7store" daemon ${bridgeToken} ${edgeOrigin}`;
+  const bridgeBootstrapCmd = `${freeInstallCmd}; python3 "$HOME/Documents/bin/a7store" daemon ${bridgeToken} ${edgeOrigin}`;
 
   const fetchBridgeState = async () => {
     if (!edgeOrigin.startsWith('https://')) return;
@@ -313,9 +315,12 @@ export function SignerView() {
       setBridgeState(data);
       if (data.connected) {
         setConnectingBridge(false);
+        setBridgeTimedOut(false);
         if (!a7StoreReady) markA7StoreReady(true);
       } else if (data.status === 'needs_setup') {
         setConnectingBridge(false);
+        setBridgeTimedOut(false);
+        if (!a7StoreReady) markA7StoreReady(true);
       }
 
       const task = data.task;
@@ -353,10 +358,13 @@ export function SignerView() {
     return () => window.clearInterval(interval);
   }, [signerTab, bridgeState.connected, connectingBridge, edgeOrigin]);
 
-  // Stop connecting spinner after 60s if daemon never reported back
+  // Smart missing-app / timeout watchdog: if daemon hasn't reported back within 22s, surface missing-app check
   useEffect(() => {
     if (!connectingBridge) return;
-    const timer = window.setTimeout(() => setConnectingBridge(false), 60000);
+    const timer = window.setTimeout(() => {
+      setConnectingBridge(false);
+      setBridgeTimedOut(true);
+    }, 22000);
     return () => window.clearTimeout(timer);
   }, [connectingBridge]);
 
@@ -384,6 +392,7 @@ export function SignerView() {
 
   const handleConnectEngine = (queuedApp?: { name: string; downloadUrl: string }) => {
     haptics.impact('medium');
+    setBridgeTimedOut(false);
     setConnectingBridge(true);
     if (queuedApp) {
       setActiveInstallAppName(queuedApp.name);
@@ -1650,7 +1659,7 @@ export function SignerView() {
                     style={{ color: 'var(--lg-text-secondary)' }}
                   >
                     {bridgeState.connected
-                      ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.0'} • Stay inside Telegram`
+                      ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.1'} • Stay inside Telegram`
                       : bridgeState.status === 'needs_setup'
                         ? 'Finish one-time Pairing & Apple ID in A7Store'
                         : a7StoreReady
@@ -1726,6 +1735,87 @@ export function SignerView() {
                 )}
               </div>
             </div>
+
+            {/* Missing App / Shortcut Not Detected Diagnostic (triggers if no heartbeat after 22s) */}
+            {!bridgeState.connected && !connectingBridge && bridgeTimedOut && (
+              <div
+                className="rounded-[16px] p-3 space-y-2.5 text-[11.5px]"
+                style={{
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                }}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="font-bold text-[12px]">
+                        Engine Didn&apos;t Respond — Quick App Check
+                      </p>
+                      <p className="leading-snug mt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
+                        If one of the helper apps or Shortcut is missing on your iPhone, install it
+                        below, then tap Retry:
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Dismiss check"
+                    onClick={() => setBridgeTimedOut(false)}
+                    className="h-6 w-6 rounded-full flex items-center justify-center shrink-0"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openExternalSafariLink('https://apps.apple.com/app/a-shell-mini/id1543537943')
+                    }
+                    className="rounded-[10px] py-1.5 px-2 font-semibold text-center truncate"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    1. a-Shell mini
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openExternalSafariLink(clashMiBounceUrl)}
+                    className="rounded-[10px] py-1.5 px-2 font-semibold text-center truncate"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    2. Clash Mi VPN
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBridgeTimedOut(false);
+                      setShowA7SetupSheet(true);
+                    }}
+                    className="rounded-[10px] py-1.5 px-2 font-bold text-white bg-sky-600 text-center truncate"
+                  >
+                    3. Fix Shortcut
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleConnectEngine()}
+                  className="w-full rounded-full py-2 font-bold text-white bg-emerald-600 text-[12px]"
+                >
+                  Retry Connect Engine
+                </button>
+              </div>
+            )}
 
             {/* Explicit Wi-Fi / Clash Mi VPN Diagnostic Banner */}
             {bridgeState.connected && bridgeState.networkError && bridgeState.networkMessage && (
@@ -2708,21 +2798,21 @@ export function SignerView() {
                 {a7passShortcutUrl ? (
                   <p className="text-[11.5px] leading-relaxed opacity-95">
                     Add the official <strong>A7Pass</strong> Shortcut once, then tap{' '}
-                    <strong>Auto-Install Engine</strong> — VPN connects &amp; A7Store installs
-                    automatically!
+                    <strong>Auto-Install Engine</strong> — runs silently in background!
                   </p>
                 ) : (
                   <div className="text-[11.5px] leading-relaxed opacity-95 space-y-1">
                     <p>
-                      Create a Shortcut named <strong>A7Pass</strong> in Apple Shortcuts:
+                      In <strong>A7Pass</strong> Shortcut, use <strong>Execute Long Command</strong>{' '}
+                      so it runs silently in background without opening the terminal:
                     </p>
                     <p className="font-mono text-[10.5px]">
                       1) Set VPN → Connect → Clash Mi
                       <br />
-                      2) If Shortcut Input has any value → Execute Command (a-Shell mini): Shortcut
-                      Input (Open app: Yes)
+                      2) If Shortcut Input has any value → Execute Long Command (a-Shell mini):
+                      Shortcut Input
                       <br />
-                      3) Otherwise → Execute Command: a7store (Open app: Yes)
+                      3) Otherwise → Execute Command: a7store
                     </p>
                   </div>
                 )}
@@ -2756,18 +2846,19 @@ export function SignerView() {
                     onClick={() => {
                       haptics.notify('success');
                       markA7StoreReady(true);
+                      setBridgeTimedOut(false);
                       setConnectingBridge(true);
                       setShowA7SetupSheet(false);
                       showToast(
                         'success',
-                        'Updating to A7Store v1.5.0 & starting invisible background engine...'
+                        'Updating to A7Store v1.5.1 & starting invisible background engine...'
                       );
-                      triggerA7PassBridge(edgeOrigin, bridgeBootstrapCmd, 'Install v1.5.0 Engine');
+                      triggerA7PassBridge(edgeOrigin, bridgeBootstrapCmd, 'Install v1.5.1 Engine');
                     }}
                     className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-emerald-600 shadow-sm"
                   >
                     <Sparkles className="h-4 w-4 shrink-0" />
-                    <span>Auto-Install / Update v1.5.0 Engine (1-Tap)</span>
+                    <span>Auto-Install / Update v1.5.1 Engine (1-Tap)</span>
                   </motion.button>
                 </div>
               </div>
@@ -2795,7 +2886,7 @@ export function SignerView() {
                 <span>
                   {selectedFreeApp?.name
                     ? `Connect Engine & Install ${selectedFreeApp.name}`
-                    : 'I Already Installed v1.5.0 — Connect Engine'}
+                    : 'I Already Installed — Connect Engine'}
                 </span>
               </motion.button>
 
