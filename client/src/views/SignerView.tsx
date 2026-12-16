@@ -46,6 +46,14 @@ import { bindTelegramBackButton, haptics, openExternalSafariLink } from '../lib/
 import { useAppStore } from '../store/useAppStore';
 
 const MAX_CLOUD_IPA_BYTES = 200 * 1024 * 1024;
+const A7PASS_SHORTCUT_NAME = 'A7Pass Bridge';
+
+function triggerA7PassBridge(command: string): void {
+  const url =
+    `shortcuts://run-shortcut?name=${encodeURIComponent(A7PASS_SHORTCUT_NAME)}` +
+    `&input=text&text=${encodeURIComponent(command)}`;
+  openExternalSafariLink(url);
+}
 
 function formatBytes(bytes: number): string {
   if (!bytes) return 'Cloud Stream';
@@ -134,6 +142,7 @@ export function SignerView() {
   const [a7shopRepoUrl, setA7shopRepoUrl] = useState(
     'https://a7shop-edge-worker.a7flowdzd.workers.dev/repo/a7shop.json'
   );
+  const [a7passShortcutUrl, setA7passShortcutUrl] = useState<string | null>(null);
   const [curatedRepos, setCuratedRepos] = useState<CuratedRepo[]>([]);
   const [repoUrlInput, setRepoUrlInput] = useState('');
   const [repoName, setRepoName] = useState<string | null>(null);
@@ -141,7 +150,7 @@ export function SignerView() {
   const [repoSearch, setRepoSearch] = useState('');
   const [loadingRepo, setLoadingRepo] = useState(false);
 
-  // Free (No PC) App-First Catalog
+  // Free (No PC) App-First Catalog + A7Pass Bridge
   const [a7StoreReady, setA7StoreReady] = useState<boolean>(() => {
     try {
       return localStorage.getItem('a7store_engine_ready') === '1';
@@ -149,7 +158,12 @@ export function SignerView() {
       return false;
     }
   });
-  const [selectedFreeAppName, setSelectedFreeAppName] = useState<string | null>(null);
+  const [selectedFreeApp, setSelectedFreeApp] = useState<{
+    name: string;
+    downloadUrl?: string;
+  } | null>(null);
+  const [freeCustomIpaUrl, setFreeCustomIpaUrl] = useState('');
+  const [showManualFallback, setShowManualFallback] = useState(false);
   const [freeCatalogApps, setFreeCatalogApps] = useState<RepoApp[]>([]);
   const [freeCatalogLoading, setFreeCatalogLoading] = useState(false);
   const [freeSearch, setFreeSearch] = useState('');
@@ -206,6 +220,7 @@ export function SignerView() {
     callServerless('getRepos', {})
       .then((res) => {
         if (res.a7shopRepoUrl) setA7shopRepoUrl(res.a7shopRepoUrl);
+        if (res.a7passShortcutUrl) setA7passShortcutUrl(res.a7passShortcutUrl);
         setCuratedRepos(res.repos);
       })
       .catch(() => {});
@@ -216,7 +231,9 @@ export function SignerView() {
     [a7shopRepoUrl]
   );
   const freeLoopbackUrl = `${edgeOrigin}/free/loopback.yaml`;
+  const clashMiDeepLink = `clashmi://install-config?url=${encodeURIComponent(freeLoopbackUrl)}&name=A7SHOP`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
+  const bridgeBootstrapCmd = `${freeInstallCmd} && a7store`;
 
   // Silent Render Free pre-warm ping when entering Cloud OTA (throttled to once per 8 min)
   useEffect(() => {
@@ -345,20 +362,32 @@ export function SignerView() {
       .catch(() => showToast('info', text));
   };
 
-  const handleOpenA7StoreApp = (appName?: string) => {
+  const handleInstallFreeApp = (app?: { name: string; downloadUrl?: string }) => {
     haptics.impact('medium');
     if (!a7StoreReady) {
-      setSelectedFreeAppName(appName || null);
+      setSelectedFreeApp(app ?? null);
       setShowA7SetupSheet(true);
       return;
     }
-    showToast(
-      'success',
-      appName
-        ? `Opening A7Store! Tap "${appName}" on Featured (already pre-loaded).`
-        : 'Opening A7Store in a-Shell mini! Type "a7store" or tap your Home Screen Shortcut.'
-    );
-    openExternalSafariLink('ashellmini://');
+    if (app?.downloadUrl) {
+      showToast(
+        'success',
+        `A7Pass Bridge: connecting VPN & installing ${app.name}...`
+      );
+      triggerA7PassBridge(`a7store install ${app.downloadUrl}`);
+      return;
+    }
+    showToast('success', 'A7Pass Bridge: connecting VPN & opening A7Store...');
+    triggerA7PassBridge('a7store');
+  };
+
+  const handleInstallCustomFreeUrl = () => {
+    const clean = freeCustomIpaUrl.trim();
+    if (!clean.startsWith('https://')) {
+      showToast('error', 'Paste a valid direct https:// .ipa link first.');
+      return;
+    }
+    handleInstallFreeApp({ name: 'Custom IPA', downloadUrl: clean });
   };
 
   const handleGoToCertStore = () => {
@@ -1375,7 +1404,7 @@ export function SignerView() {
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <p className="text-[13px] font-bold leading-snug truncate">
-                    {a7StoreReady ? 'A7Store Engine Ready' : 'A7Store Engine'}
+                    {a7StoreReady ? 'A7Pass Bridge Ready' : 'A7Pass Bridge'}
                   </p>
                   {iosInfo.supportsPcFreePairing && (
                     <span
@@ -1392,8 +1421,8 @@ export function SignerView() {
                 </div>
                 <p className="text-[11.5px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
                   {a7StoreReady
-                    ? 'A7SHOP Repo pre-loaded • Tap any app to install'
-                    : 'Setup once (1 min) • Free PC-free installs'}
+                    ? 'Auto-VPN + 1-tap silent install • Zero typing'
+                    : '3-tap setup once • Auto-VPN + zero terminal typing'}
                 </p>
               </div>
             </div>
@@ -1402,10 +1431,7 @@ export function SignerView() {
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={() => {
-                    haptics.impact('light');
-                    openExternalSafariLink('ashellmini://');
-                  }}
+                  onClick={() => handleInstallFreeApp()}
                   className="rounded-full px-3 py-1.5 text-[11.5px] font-bold text-white bg-emerald-600"
                 >
                   Open
@@ -1414,7 +1440,7 @@ export function SignerView() {
                   type="button"
                   onClick={() => {
                     haptics.selection();
-                    setSelectedFreeAppName(null);
+                    setSelectedFreeApp(null);
                     setShowA7SetupSheet(true);
                   }}
                   className="rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
@@ -1434,12 +1460,12 @@ export function SignerView() {
                 transition={LIQUID_SPRING}
                 onClick={() => {
                   haptics.selection();
-                  setSelectedFreeAppName(null);
+                  setSelectedFreeApp(null);
                   setShowA7SetupSheet(true);
                 }}
                 className="shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"
               >
-                Setup (1m)
+                Setup (3 Taps)
               </motion.button>
             )}
           </LiquidGlassCard>
@@ -1553,7 +1579,12 @@ export function SignerView() {
                       type="button"
                       whileTap={{ scale: 0.95 }}
                       transition={LIQUID_SPRING}
-                      onClick={() => handleOpenA7StoreApp(app.name)}
+                      onClick={() =>
+                        handleInstallFreeApp({
+                          name: app.name,
+                          downloadUrl: app.downloadUrl,
+                        })
+                      }
                       className="shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-emerald-600 shadow-sm"
                     >
                       Install Free
@@ -1563,6 +1594,37 @@ export function SignerView() {
               </div>
             )}
 
+            {/* Direct Custom `.ipa` URL 1-Tap Bridge Bar */}
+            <div
+              className="rounded-[16px] p-3 space-y-2"
+              style={{
+                background: 'var(--lg-surface-subtle)',
+                border: '1px solid var(--lg-border-strong)',
+              }}
+            >
+              <p className="text-[11.5px] font-bold" style={{ color: 'var(--lg-text-secondary)' }}>
+                Install Any Direct .IPA Link (0 DZD)
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="url"
+                  value={freeCustomIpaUrl}
+                  onChange={(e) => setFreeCustomIpaUrl(e.target.value)}
+                  placeholder="https://example.com/App.ipa"
+                  className="liquid-input flex-1 rounded-full px-3.5 py-2 text-[12px]"
+                />
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  transition={LIQUID_SPRING}
+                  onClick={handleInstallCustomFreeUrl}
+                  className="shrink-0 rounded-full px-3.5 py-2 text-[11.5px] font-bold text-white bg-sky-600"
+                >
+                  Install
+                </motion.button>
+              </div>
+            </div>
+
             <div
               className="rounded-[14px] px-3 py-2.5 flex items-center justify-between gap-2 text-[11.5px]"
               style={{
@@ -1571,12 +1633,12 @@ export function SignerView() {
               }}
             >
               <span style={{ color: 'var(--lg-text-secondary)' }}>
-                Have another <strong>.ipa</strong> in iPhone Files? Tap <strong>Add IPA</strong>{' '}
-                inside <strong>A7Store</strong>.
+                Have a local <strong>.ipa</strong> in iPhone Files? Open <strong>A7Store</strong> &amp; tap{' '}
+                <strong>Add IPA</strong>.
               </span>
               <button
                 type="button"
-                onClick={() => handleOpenA7StoreApp()}
+                onClick={() => handleInstallFreeApp()}
                 className="shrink-0 font-bold underline"
                 style={{ color: 'var(--lg-accent)' }}
               >
@@ -2053,12 +2115,12 @@ export function SignerView() {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="text-[18px] font-bold tracking-tight">
-                    Setup A7Store Once (1 Min)
+                    Setup A7Pass Bridge (3 Taps)
                   </h2>
                   <p className="text-[12px] mt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
-                    {selectedFreeAppName
-                      ? `Install ${selectedFreeAppName} free on iPhone — A7SHOP Repo is built-in.`
-                      : 'Runs 100% locally on your iPhone (iOS 27+ PC-free).'}
+                    {selectedFreeApp?.name
+                      ? `Zero-typing setup to install ${selectedFreeApp.name} free on iPhone.`
+                      : 'Auto-VPN + silent command bridge — never type in terminal.'}
                   </p>
                 </div>
                 <button
@@ -2101,7 +2163,7 @@ export function SignerView() {
                 </div>
               )}
 
-              {/* Step 1: Clash Mi VPN */}
+              {/* Step 1: 2 Free App Store Apps */}
               <div
                 className="rounded-[18px] p-3.5 space-y-2.5"
                 style={{
@@ -2109,70 +2171,14 @@ export function SignerView() {
                   border: '1px solid var(--lg-border-strong)',
                 }}
               >
-                <p className="text-[13px] font-bold">1. Turn ON Local VPN (Clash Mi)</p>
-                <p
-                  className="text-[11.5px] leading-relaxed"
-                  style={{ color: 'var(--lg-text-secondary)' }}
-                >
-                  Open <strong>Clash Mi → My Profiles → +</strong>, paste the VPN URL, and connect
-                  on Wi-Fi. <strong className="text-rose-600">Do NOT paste this in a-Shell.</strong>
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      openExternalSafariLink('https://apps.apple.com/app/clash-mi/id6744321968')
-                    }
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold"
-                    style={{
-                      background: 'var(--lg-btn-sec-bg)',
-                      border: '1px solid var(--lg-btn-sec-border)',
-                      color: 'var(--lg-btn-sec-text)',
-                    }}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                    <span>Clash Mi</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyTextWithToast(
-                        freeLoopbackUrl,
-                        'VPN URL copied! Paste in Clash Mi → My Profiles → +'
-                      )
-                    }
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-white bg-sky-600"
-                  >
-                    <Copy className="h-3.5 w-3.5 shrink-0" />
-                    <span>Copy VPN URL</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Step 2: Install A7Store in a-Shell mini */}
-              <div
-                className="rounded-[18px] p-3.5 space-y-2.5"
-                style={{
-                  background: 'var(--lg-surface-subtle)',
-                  border: '1px solid var(--lg-border-strong)',
-                }}
-              >
-                <p className="text-[13px] font-bold">2. Install A7Store in a-Shell mini</p>
-                <p
-                  className="text-[11.5px] leading-relaxed"
-                  style={{ color: 'var(--lg-text-secondary)' }}
-                >
-                  Paste the setup command in <strong>a-Shell mini</strong> and press Return, then
-                  type <code className="font-mono font-bold">a7store</code>.{' '}
-                  <strong>A7SHOP Official Repo is already built-in!</strong>
-                </p>
+                <p className="text-[13px] font-bold">1. Install 2 Free App Store Tools (Once)</p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() =>
                       openExternalSafariLink('https://apps.apple.com/app/a-shell-mini/id1543537943')
                     }
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold"
+                    className="rounded-[12px] py-2.5 px-2.5 flex items-center justify-center gap-1.5 text-[12px] font-semibold"
                     style={{
                       background: 'var(--lg-btn-sec-bg)',
                       border: '1px solid var(--lg-btn-sec-border)',
@@ -2185,71 +2191,139 @@ export function SignerView() {
                   <button
                     type="button"
                     onClick={() =>
-                      copyTextWithToast(
-                        freeInstallCmd,
-                        'Install command copied! Open a-Shell mini, paste & press Return.'
-                      )
+                      openExternalSafariLink('https://apps.apple.com/app/clash-mi/id6744321968')
                     }
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold text-white bg-sky-600"
-                  >
-                    <Copy className="h-3.5 w-3.5 shrink-0" />
-                    <span>Copy Install Cmd</span>
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      copyTextWithToast('a7store', 'Copied "a7store"! Type it in a-Shell mini.')
-                    }
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold"
+                    className="rounded-[12px] py-2.5 px-2.5 flex items-center justify-center gap-1.5 text-[12px] font-semibold"
                     style={{
                       background: 'var(--lg-btn-sec-bg)',
                       border: '1px solid var(--lg-btn-sec-border)',
                       color: 'var(--lg-btn-sec-text)',
                     }}
                   >
-                    <Copy className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                    <span>Copy &quot;a7store&quot;</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.impact('light');
-                      openExternalSafariLink('ashellmini://');
-                    }}
-                    className="rounded-[12px] py-2 px-2.5 flex items-center justify-center gap-1.5 text-[11.5px] font-semibold"
-                    style={{
-                      background: 'var(--lg-btn-sec-bg)',
-                      border: '1px solid var(--lg-btn-sec-border)',
-                      color: 'var(--lg-btn-sec-text)',
-                    }}
-                  >
-                    <ExternalLink className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                    <span>Open a-Shell</span>
+                    <ExternalLink className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                    <span>Clash Mi</span>
                   </button>
                 </div>
               </div>
 
-              {/* Step 3: Home Screen Shortcut */}
+              {/* Step 2: 1-Tap Clash Mi Deep Link (Zero Copying!) */}
               <div
-                className="rounded-[18px] p-3.5 space-y-1"
+                className="rounded-[18px] p-3.5 space-y-2"
+                style={{
+                  background: 'var(--lg-surface-subtle)',
+                  border: '1px solid var(--lg-border-strong)',
+                }}
+              >
+                <p className="text-[13px] font-bold">2. Add Loopback VPN (1-Tap)</p>
+                <p
+                  className="text-[11.5px] leading-relaxed"
+                  style={{ color: 'var(--lg-text-secondary)' }}
+                >
+                  Imports A7SHOP&apos;s loopback profile straight into <strong>Clash Mi</strong> —
+                  tap <strong>Add</strong> inside Clash Mi.
+                </p>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  transition={LIQUID_SPRING}
+                  onClick={() => {
+                    haptics.impact('medium');
+                    openExternalSafariLink(clashMiDeepLink);
+                  }}
+                  className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-sky-600"
+                >
+                  <ExternalLink className="h-4 w-4 shrink-0" />
+                  <span>Add to Clash Mi (1-Tap)</span>
+                </motion.button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    copyTextWithToast(
+                      freeLoopbackUrl,
+                      'VPN URL copied (fallback) — paste in Clash Mi → Profiles → +.'
+                    )
+                  }
+                  className="w-full text-center text-[11px] font-semibold underline pt-0.5"
+                  style={{ color: 'var(--lg-text-muted)' }}
+                >
+                  Copy VPN URL manually (fallback)
+                </button>
+              </div>
+
+              {/* Step 3: Add A7Pass Bridge Shortcut & 1-Tap Auto-Install */}
+              <div
+                className="rounded-[18px] p-3.5 space-y-2.5"
                 style={{
                   background: 'var(--lg-success-bg)',
                   border: '1px solid var(--lg-success-border)',
                   color: 'var(--lg-success-text)',
                 }}
               >
-                <p className="text-[12.5px] font-bold">
-                  3. Pro Tip — Hide Terminal Forever (Apple Shortcut)
-                </p>
-                <p className="text-[11.5px] leading-relaxed opacity-95">
-                  Inside <strong>A7Store → Options → Shortcuts</strong>, add the{' '}
-                  <strong>A7Store</strong> Home Screen Shortcut (Execute Command:{' '}
-                  <code className="font-mono font-bold">a7store</code>). Tap it on your Home Screen
-                  to launch A7Store directly like a native app!
-                </p>
+                <p className="text-[13px] font-bold">3. Add A7Pass Bridge &amp; Auto-Install</p>
+                {a7passShortcutUrl ? (
+                  <p className="text-[11.5px] leading-relaxed opacity-95">
+                    Add the official <strong>A7Pass Bridge</strong> Shortcut once, then tap{' '}
+                    <strong>Auto-Install Engine</strong> — VPN connects &amp; A7Store installs
+                    automatically!
+                  </p>
+                ) : (
+                  <div className="text-[11.5px] leading-relaxed opacity-95 space-y-1">
+                    <p>
+                      Create a Shortcut named <strong>A7Pass Bridge</strong> in Apple Shortcuts:
+                    </p>
+                    <p className="font-mono text-[10.5px]">
+                      1) Set VPN → Connect → Clash Mi
+                      <br />
+                      2) If Shortcut Input has any value → Execute Command (a-Shell mini): Shortcut
+                      Input (Open app: Yes)
+                      <br />
+                      3) Otherwise → Execute Command: a7store (Open app: Yes)
+                    </p>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.impact('light');
+                      openExternalSafariLink(a7passShortcutUrl || 'shortcuts://');
+                    }}
+                    className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-1.5 text-[12px] font-bold"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    <ExternalLink className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                    <span>
+                      {a7passShortcutUrl
+                        ? 'Add A7Pass Bridge Shortcut (iCloud)'
+                        : 'Open Apple Shortcuts'}
+                    </span>
+                  </button>
+
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    transition={LIQUID_SPRING}
+                    onClick={() => {
+                      haptics.notify('success');
+                      markA7StoreReady(true);
+                      setShowA7SetupSheet(false);
+                      showToast(
+                        'success',
+                        'Launching A7Pass Bridge: connecting VPN & auto-installing A7Store...'
+                      );
+                      triggerA7PassBridge(bridgeBootstrapCmd);
+                    }}
+                    className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-emerald-600 shadow-sm"
+                  >
+                    <Sparkles className="h-4 w-4 shrink-0" />
+                    <span>Auto-Install A7Store Engine (1-Tap)</span>
+                  </motion.button>
+                </div>
               </div>
 
               <motion.button
@@ -2260,14 +2334,90 @@ export function SignerView() {
                   haptics.notify('success');
                   markA7StoreReady(true);
                   setShowA7SetupSheet(false);
-                  showToast('success', 'A7Store marked Ready! Opening a-Shell mini...');
-                  openExternalSafariLink('ashellmini://');
+                  if (selectedFreeApp?.downloadUrl) {
+                    showToast(
+                      'success',
+                      `A7Pass Bridge ready! Installing ${selectedFreeApp.name}...`
+                    );
+                    triggerA7PassBridge(`a7store install ${selectedFreeApp.downloadUrl}`);
+                  } else {
+                    showToast('success', 'A7Pass Bridge marked Ready! Opening A7Store...');
+                    triggerA7PassBridge('a7store');
+                  }
                 }}
-                className="w-full rounded-full py-3 px-4 flex items-center justify-center gap-2 text-[13.5px] font-bold text-white bg-emerald-600 shadow-sm"
+                className="w-full rounded-full py-3 px-4 flex items-center justify-center gap-2 text-[13.5px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"
               >
                 <Check className="h-4 w-4" />
-                <span>I Installed A7Store — Launch Now</span>
+                <span>
+                  {selectedFreeApp?.name
+                    ? `Bridge Ready — Install ${selectedFreeApp.name}`
+                    : 'I Already Set It Up — Launch A7Store'}
+                </span>
               </motion.button>
+
+              {/* Subtle Collapsible Manual Command Fallback (hidden by default) */}
+              <div className="pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => setShowManualFallback((v) => !v)}
+                  className="w-full flex items-center justify-center gap-1.5 text-[11px] font-semibold py-1"
+                  style={{ color: 'var(--lg-text-muted)' }}
+                >
+                  <span>Manual Terminal Fallback (without Shortcut)</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${showManualFallback ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {showManualFallback && (
+                  <div
+                    className="mt-2 rounded-[14px] p-3 space-y-2 text-[11px]"
+                    style={{
+                      background: 'var(--lg-surface-subtle)',
+                      border: '1px solid var(--lg-border)',
+                    }}
+                  >
+                    <p style={{ color: 'var(--lg-text-secondary)' }}>
+                      If you prefer manual terminal commands, open <strong>a-Shell mini</strong>,
+                      paste the install line, then type <code className="font-mono font-bold">a7store</code>:
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyTextWithToast(
+                            freeInstallCmd,
+                            'Install command copied! Paste in a-Shell mini.'
+                          )
+                        }
+                        className="rounded-[10px] py-2 px-2 flex items-center justify-center gap-1.5 font-semibold"
+                        style={{
+                          background: 'var(--lg-btn-sec-bg)',
+                          border: '1px solid var(--lg-btn-sec-border)',
+                          color: 'var(--lg-btn-sec-text)',
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                        <span>Copy Install Cmd</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          copyTextWithToast('a7store', 'Copied "a7store"! Type it in a-Shell mini.')
+                        }
+                        className="rounded-[10px] py-2 px-2 flex items-center justify-center gap-1.5 font-semibold"
+                        style={{
+                          background: 'var(--lg-btn-sec-bg)',
+                          border: '1px solid var(--lg-btn-sec-border)',
+                          color: 'var(--lg-btn-sec-text)',
+                        }}
+                      >
+                        <Copy className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                        <span>Copy &quot;a7store&quot;</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
             </motion.div>
           </div>
         )}

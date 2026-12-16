@@ -134,6 +134,7 @@ export interface EndpointContracts {
     input: Record<string, never>;
     output: {
       a7shopRepoUrl: string;
+      a7passShortcutUrl?: string | null;
       repos: CuratedRepo[];
       bootstrapApps: BootstrapApp[];
     };

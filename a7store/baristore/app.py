@@ -797,6 +797,33 @@ class App:
         done = self.sign_and_install(job, path, opts, reuse, e)
         return done + self.finish(job)
 
+    def ready_for_install(self):
+        """Whether the device is paired and has an Apple ID or certificate ready."""
+        with self.lock:
+            s = self.i["setup"]
+            return bool(s.get("paired") and (s.get("signed_in") or s.get("enterprise")))
+
+    def install_url(self, url, opts=None, reuse=None, signer=""):
+        """Downloads a direct HTTPS .ipa URL and signs/installs it locally (A7Pass Bridge)."""
+        from . import icons
+        clean = str(url or "").strip()
+        if not clean.startswith(("https://", "http://")):
+            raise TaskError("Direct IPA URL must start with https://.")
+        job = self.job(signer)
+        started = time.monotonic()
+        ipa_path = store.download(
+            {"url": clean, "version": "direct", "date": "", "sha256": "", "size": 0},
+            self.downloading(),
+        )
+        log("install: downloaded direct url in %.1f s" % (time.monotonic() - started))
+        info = bundle.peek(ipa_path)
+        e = Installed(original_id=info.id, name=info.name, version=info.version, source_url=clean,
+                      ipa_path=ipa_path, icon_url=icons.ipa_icon_url(ipa_path))
+        opts = opts or install.Options()
+        reuse = replacing(e, reuse or install.Reuse())
+        done = self.sign_and_install(job, ipa_path, opts, reuse, e)
+        return done + self.finish(job)
+
     def sign_and_install(self, job, ipa, opts, reuse, entry):
         """Signs and installs `ipa` as `entry`. When iOS refuses an app whose
         extensions were signed with its profile (Use main profile), the user

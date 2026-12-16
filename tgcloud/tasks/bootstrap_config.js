@@ -72,5 +72,10 @@ export default async function (input, _ctx) {
     updated.push(`certProviders (${input.certProviders.active || 'reseller'})`);
   }
 
+  if (typeof input.a7passShortcutUrl === 'string' && input.a7passShortcutUrl.startsWith('https://')) {
+    await kv.set(KV_KEYS.A7PASS_SHORTCUT_URL, input.a7passShortcutUrl.trim());
+    updated.push('a7passShortcutUrl');
+  }
+
   console.info('bootstrap_config updated:', updated);
 }

@@ -19,6 +19,7 @@ export const KV_KEYS = Object.freeze({
   CERT_PROVIDERS: 'config:cert_providers',     // { active: 'reseller' | 'asc', reseller?: {...}, asc?: { accounts: [...] } }
   CURATED_REPOS: 'config:curated_repos',       // Array<{ name, url, description }>
   REFERRAL_THRESHOLD: 'config:ref_threshold',  // number (default 10 qualified invites = 1 free cert voucher)
+  A7PASS_SHORTCUT_URL: 'config:a7pass_shortcut_url', // string (https://www.icloud.com/shortcuts/...)
 });
 
 export const CACHE_KEYS = Object.freeze({

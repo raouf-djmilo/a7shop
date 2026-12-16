@@ -521,6 +521,13 @@ def action(app, r, web):
         if name == "install_local":
             path, reuse, opts, signer = _s(r, "path"), _reuse(app, r), _options(r), _s(r, "signer")
             return started("Installing %s" % _s(r, "name"), lambda a: a.install_local(path, opts, reuse, signer))
+        if name == "install_url":
+            url = _s(r, "url").strip()
+            if not re.fullmatch(r"https?://[^\s]+", url):
+                return {"ok": False, "message": "Enter a valid HTTPS .ipa URL."}
+            title = _s(r, "name") or os.path.basename(urllib.parse.urlparse(url).path) or "App"
+            reuse, opts, signer = _reuse(app, r), _options(r), _s(r, "signer")
+            return started("Installing %s" % title, lambda a: a.install_url(url, opts, reuse, signer))
         if name == "lc_install":
             key, index = _s(r, "key"), _int(r, "version")
             return started("%s to LiveContainer" % _s(r, "name"), lambda a: a.lc_install(key, index))
@@ -661,7 +668,7 @@ def action(app, r, web):
             return ok("opened" if app.open_app("shortcuts://") else "")
         if name == "clashmi_profile":
             # Clash Mi's own link for a profile (its SchemeHandler's install-config): it opens its Add Profile with ours.
-            link = "clashmi://install-config?" + urllib.parse.urlencode({"url": LOOPBACK_PROFILE, "name": "BariStore"})
+            link = "clashmi://install-config?" + urllib.parse.urlencode({"url": LOOPBACK_PROFILE, "name": "A7SHOP"})
             return ok("opened" if app.open_app(link) else "")
         if name == "open_link":
             # A source's news or an app's page, in Safari: a link in a-Shell's

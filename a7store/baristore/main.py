@@ -35,16 +35,18 @@ from .log import line as log
 
 UPDATED = 75        # main()'s answer when the store is to start again into a new build
 
-USAGE = """baristore           open the store
-baristore refresh   refresh apps
-baristore openjit APP [script]
+USAGE = """a7store             open A7Store
+a7store install URL [name]
+                    download & install an .ipa URL
+a7store refresh     refresh apps
+a7store openjit APP [script]
                     open an app with JIT
-baristore openjit lc APP [script]
+a7store openjit lc APP [script]
                     open an app inside
                     LiveContainer with JIT
-baristore update    update BariStore
-baristore log       print the log
-baristore --version"""
+a7store update      update A7Store
+a7store log         print the log
+a7store --version"""
 
 BOLD, DIM, GREEN, RED, CYAN = "1", "2", "32", "31", "36"
 WIDTH = 34          # lines fit the smallest iPhone upright
@@ -269,11 +271,25 @@ def main(argv, restarted=False, kept=None):
         from . import app, doctor
         say(doctor.report(app.App(), False))
         return 0
-    if command not in (None, "refresh", "update", "openjit") or (command == "openjit" and len(argv) < 2) \
-            or (command == "openjit" and argv[1] == "lc" and len(argv) < 3):
+    if command not in (None, "install", "refresh", "update", "openjit") or (command == "openjit" and len(argv) < 2) \
+            or (command == "openjit" and argv[1] == "lc" and len(argv) < 3) \
+            or (command == "install" and len(argv) < 2):
         say(USAGE)
         return 0
     running = Running.load()
+    if command == "install":
+        url = argv[1].strip()
+        if not url.startswith(("https://", "http://")):
+            say(style(RED, "✗ Direct IPA URL must start with https://"))
+            return 1
+        app_name = " ".join(argv[2:]).strip() or os.path.basename(url.split("?", 1)[0]) or "App"
+        there = running if running and running.ask("api/ping") else None
+        if there:
+            say(style(BOLD, "Installing %s via running A7Store..." % app_name))
+            there.ask("api/action", {"action": "install_url", "url": url, "name": app_name}, timeout=8)
+            show_page(there.url())
+            return 0
+        return serve(running, restarted, {} if kept is None else kept, auto_install=(url, app_name), skip_welcome=True)
     if command in ("refresh", "openjit"):
         progress = Progress(shortcut)
         progress()
@@ -286,17 +302,17 @@ def main(argv, restarted=False, kept=None):
     there = running if running and running.ask("api/ping") else None
     if command == "update":
         if there:
-            say(style(BOLD, "BariStore is running:"))
+            say(style(BOLD, "A7Store is running:"))
             say("it updates itself now.")
             there.ask("api/action", {"action": "update"})
             show_page(there.url())
             return 0
         return update()
     if there and not restarted:
-        say(style(BOLD, "BariStore is already running."))
+        say(style(BOLD, "A7Store is already running."))
         show_page(there.url())
         return 0
-    return serve(running, restarted, {} if kept is None else kept)
+    return serve(running, restarted, {} if kept is None else kept, skip_welcome=shortcut)
 
 
 def task_store(running):
@@ -489,7 +505,7 @@ def read_lines(lines):
             return
 
 
-def serve(saved, restarted, kept):
+def serve(saved, restarted, kept, auto_install=None, skip_welcome=False):
     """The store: serves the page until it is quit (Options › Quit, quit or
     Ctrl-C in its window) or updated (then main() answers UPDATED). The
     window's lines come from one reader kept across builds (launcher.py): a
@@ -497,9 +513,17 @@ def serve(saved, restarted, kept):
     from . import app as app_mod
     from . import web
     if not restarted:
-        say(style(BOLD, "BariStore %s" % VERSION))
+        say(style(BOLD, "A7Store %s" % VERSION))
         say()
-        first_start()
+        if not skip_welcome:
+            first_start()
+        else:
+            seen = state.path("welcomed")
+            if not os.path.exists(seen):
+                try:
+                    state.write_private(seen, b"")
+                except OSError:
+                    pass
         local_network_first()
     port = free_port(saved.port if saved else None)
     running = Running(port, saved.key if saved else os.urandom(16).hex())
@@ -515,15 +539,26 @@ def serve(saved, restarted, kept):
         return 1
     running.save()
     threading.Thread(target=server.watch, daemon=True, name="watch").start()
-    log("baristore %s %s on port %d" % (VERSION, "started again" if restarted else "starting", port))
+    log("a7store %s %s on port %d" % (VERSION, "started again" if restarted else "starting", port))
     moved = restarted and saved is not None and saved.port != port
     if moved:
         # The page waits at the last build's address: it is sent to this one.
-        log("baristore: port %d was taken; the page moves to %d" % (saved.port, port))
+        log("a7store: port %d was taken; the page moves to %d" % (saved.port, port))
     if moved or not restarted:
         show_page(running.url())
+    if auto_install and not restarted:
+        ipa_url, app_name = auto_install
+        if store.ready_for_install():
+            log("a7store: auto-installing %s (%s)" % (app_name, ipa_url))
+            store.spawn(
+                "Installing %s" % app_name,
+                {"action": "install_url", "url": ipa_url, "name": app_name},
+                lambda a, u=ipa_url: a.install_url(u),
+            )
+        else:
+            log("a7store: device not paired/signed-in yet; skipping auto-install until setup completes")
     if not restarted:
-        say(style(GREEN, "▶") + " " + style(BOLD, "BariStore runs in this window."))
+        say(style(GREEN, "▶") + " " + style(BOLD, "A7Store runs in this window."))
         say(style(DIM, "Type quit to close it, log for"))
         say(style(DIM, "its log."))
     store.refresh_catalog()

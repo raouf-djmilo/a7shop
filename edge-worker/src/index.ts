@@ -1012,7 +1012,7 @@ tun:
 });
 
 app.get('/free/version.txt', () => {
-  return new Response('VERSION = "1.4.5"\n', {
+  return new Response('VERSION = "1.4.6"\n', {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',

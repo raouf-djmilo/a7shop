@@ -45,9 +45,10 @@ const BOOTSTRAP_APPS = [
 export default async function (_input, ctx) {
   requireTgUser(ctx);
 
-  const [stored, edgeUrl] = await Promise.all([
+  const [stored, edgeUrl, a7passShortcutUrl] = await Promise.all([
     getSetting(KV_KEYS.CURATED_REPOS, null),
     getSetting(KV_KEYS.EDGE_WORKER_URL, null),
+    getSetting(KV_KEYS.A7PASS_SHORTCUT_URL, null),
   ]);
 
   const a7shopRepoUrl = edgeUrl
@@ -68,6 +69,9 @@ export default async function (_input, ctx) {
 
   return {
     a7shopRepoUrl,
+    a7passShortcutUrl: typeof a7passShortcutUrl === 'string' && a7passShortcutUrl.startsWith('https://')
+      ? a7passShortcutUrl
+      : null,
     repos,
     bootstrapApps: BOOTSTRAP_APPS,
   };
