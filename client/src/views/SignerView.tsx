@@ -47,8 +47,64 @@ import { useAppStore } from '../store/useAppStore';
 
 const MAX_CLOUD_IPA_BYTES = 200 * 1024 * 1024;
 
+interface BridgeInstalledApp {
+  bundleId: string;
+  originalId: string;
+  name: string;
+  version: string;
+  expires: number;
+  daysLeft: number;
+  iconUrl?: string;
+}
+
+interface BridgeTaskState {
+  commandId?: string;
+  title: string;
+  step: string;
+  progress: number | null;
+  done: boolean;
+  error: string | null;
+}
+
+interface BridgeSessionState {
+  connected: boolean;
+  status: 'offline' | 'online' | 'busy' | 'needs_setup';
+  version?: string;
+  paired?: boolean;
+  signedIn?: boolean;
+  deviceName?: string;
+  appleEmail?: string;
+  wifiOk?: boolean;
+  vpnOk?: boolean;
+  networkError?: 'wifi_required' | 'vpn_required' | null;
+  networkMessage?: string | null;
+  installedApps?: BridgeInstalledApp[];
+  task?: BridgeTaskState | null;
+  idleRemainingSec?: number;
+}
+
+function getOrCreateBridgeToken(): string {
+  const key = 'a7pass_bridge_token';
+  try {
+    const existing = localStorage.getItem(key);
+    if (existing && /^[0-9a-f]{24,64}$/i.test(existing)) return existing;
+  } catch {
+    // ignore storage errors
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+  try {
+    localStorage.setItem(key, hex);
+  } catch {
+    // ignore storage errors
+  }
+  return hex;
+}
+
 function triggerA7PassBridge(edgeOrigin: string, command: string, label?: string): void {
-  const params = new URLSearchParams({ target: 'bridge', cmd: command });
+  const params = new URLSearchParams({ target: 'bridge', cmd: command, name: 'A7Pass' });
   if (label) params.set('label', label);
   openExternalSafariLink(`${edgeOrigin}/free/launch?${params.toString()}`);
 }
@@ -148,7 +204,16 @@ export function SignerView() {
   const [repoSearch, setRepoSearch] = useState('');
   const [loadingRepo, setLoadingRepo] = useState(false);
 
-  // Free (No PC) App-First Catalog + A7Pass Bridge
+  // Free (No PC) App-First Catalog + A7Pass Invisible Daemon (v1.5.0)
+  const [bridgeToken] = useState<string>(() => getOrCreateBridgeToken());
+  const [bridgeState, setBridgeState] = useState<BridgeSessionState>({
+    connected: false,
+    status: 'offline',
+  });
+  const [connectingBridge, setConnectingBridge] = useState(false);
+  const [sendingBridgeCmd, setSendingBridgeCmd] = useState(false);
+  const [activeInstallAppName, setActiveInstallAppName] = useState<string | null>(null);
+  const lastCompletedTaskKeyRef = useRef<string>('');
   const [a7StoreReady, setA7StoreReady] = useState<boolean>(() => {
     try {
       return localStorage.getItem('a7store_engine_ready') === '1';
@@ -233,7 +298,112 @@ export function SignerView() {
   const shortcutsBounceUrl = `${edgeOrigin}/free/launch?target=shortcuts`;
   const sideStoreBounceUrl = `${edgeOrigin}/free/launch?target=sidestore`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
-  const bridgeBootstrapCmd = `${freeInstallCmd} && a7store`;
+  const daemonCmd = `a7store daemon ${bridgeToken} ${edgeOrigin}`;
+  const bridgeBootstrapCmd = `${freeInstallCmd} && ${daemonCmd}`;
+
+  const fetchBridgeState = async () => {
+    if (!edgeOrigin.startsWith('https://')) return;
+    try {
+      const res = await fetch(`${edgeOrigin}/bridge/session/${bridgeToken}/state`, {
+        method: 'GET',
+        cache: 'no-store',
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as BridgeSessionState;
+      setBridgeState(data);
+      if (data.connected) {
+        setConnectingBridge(false);
+        if (!a7StoreReady) markA7StoreReady(true);
+      } else if (data.status === 'needs_setup') {
+        setConnectingBridge(false);
+      }
+
+      const task = data.task;
+      if (task?.done) {
+        const key = `${task.commandId || ''}|${task.title}|${task.step}|${task.error || ''}`;
+        if (key && key !== lastCompletedTaskKeyRef.current) {
+          lastCompletedTaskKeyRef.current = key;
+          setActiveInstallAppName(null);
+          if (task.error) {
+            haptics.notify('error');
+            showToast('error', task.error);
+          } else {
+            haptics.notify('success');
+            showToast('success', task.step || `${task.title} complete!`);
+          }
+        }
+      }
+    } catch {
+      // keep previous bridge state on transient hiccup
+    }
+  };
+
+  // Check bridge state once when entering Free tab, and poll every 2.5s while connected or connecting
+  useEffect(() => {
+    if (signerTab !== 'free') return;
+    void fetchBridgeState();
+  }, [signerTab, edgeOrigin]);
+
+  useEffect(() => {
+    if (signerTab !== 'free') return;
+    if (!bridgeState.connected && !connectingBridge) return;
+    const interval = window.setInterval(() => {
+      void fetchBridgeState();
+    }, 2500);
+    return () => window.clearInterval(interval);
+  }, [signerTab, bridgeState.connected, connectingBridge, edgeOrigin]);
+
+  // Stop connecting spinner after 60s if daemon never reported back
+  useEffect(() => {
+    if (!connectingBridge) return;
+    const timer = window.setTimeout(() => setConnectingBridge(false), 60000);
+    return () => window.clearTimeout(timer);
+  }, [connectingBridge]);
+
+  const sendBridgeCommand = async (payload: {
+    action: 'install_url' | 'refresh_all' | 'delete' | 'ping' | 'stop';
+    url?: string;
+    name?: string;
+    bundleId?: string;
+  }): Promise<boolean> => {
+    setSendingBridgeCmd(true);
+    try {
+      const res = await fetch(`${edgeOrigin}/bridge/session/${bridgeToken}/cmd`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) return false;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setSendingBridgeCmd(false);
+    }
+  };
+
+  const handleConnectEngine = (queuedApp?: { name: string; downloadUrl: string }) => {
+    haptics.impact('medium');
+    setConnectingBridge(true);
+    if (queuedApp) {
+      setActiveInstallAppName(queuedApp.name);
+      void sendBridgeCommand({
+        action: 'install_url',
+        url: queuedApp.downloadUrl,
+        name: queuedApp.name,
+      });
+      showToast(
+        'info',
+        `Connecting A7Pass Engine — ${queuedApp.name} will install in background once returned.`
+      );
+    } else {
+      showToast(
+        'info',
+        'Connecting A7Pass Engine — Clash Mi VPN & background daemon starting (~1s)...'
+      );
+    }
+    triggerA7PassBridge(edgeOrigin, daemonCmd, 'Connect Engine');
+  };
 
   // Silent Render Free pre-warm ping when entering Cloud OTA (throttled to once per 8 min)
   useEffect(() => {
@@ -364,20 +534,43 @@ export function SignerView() {
 
   const handleInstallFreeApp = (app?: { name: string; downloadUrl?: string }) => {
     haptics.impact('medium');
-    if (!a7StoreReady) {
+    if (!a7StoreReady && !bridgeState.connected) {
       setSelectedFreeApp(app ?? null);
       setShowA7SetupSheet(true);
       return;
     }
-    if (app?.downloadUrl) {
-      showToast(
-        'success',
-        `A7Pass Bridge: connecting VPN & installing ${app.name}...`
-      );
-      triggerA7PassBridge(edgeOrigin, `a7store install ${app.downloadUrl}`, app.name);
+
+    // If background daemon is LIVE -> execute 100% silently inside Telegram Mini App!
+    if (bridgeState.connected && app?.downloadUrl) {
+      if (bridgeState.status === 'busy') {
+        showToast('info', 'Another background task is currently running. Please wait.');
+        return;
+      }
+      setActiveInstallAppName(app.name);
+      void sendBridgeCommand({
+        action: 'install_url',
+        url: app.downloadUrl,
+        name: app.name,
+      }).then((ok) => {
+        if (ok) {
+          showToast('success', `Installing ${app.name} in background — stay right here!`);
+          void fetchBridgeState();
+        } else {
+          setActiveInstallAppName(null);
+          showToast('error', 'Could not reach background engine. Tap Connect Engine.');
+        }
+      });
       return;
     }
-    showToast('success', 'A7Pass Bridge: connecting VPN & opening A7Store...');
+
+    // Engine installed but currently asleep -> queue app & auto-connect daemon (snaps back via tg://)
+    if (app?.downloadUrl) {
+      handleConnectEngine({ name: app.name, downloadUrl: app.downloadUrl });
+      return;
+    }
+
+    // Generic open local A7Store UI (e.g., to pick a local .ipa from iPhone Files)
+    showToast('info', 'Opening local A7Store UI...');
     triggerA7PassBridge(edgeOrigin, 'a7store', 'A7Store');
   };
 
@@ -1381,92 +1574,221 @@ export function SignerView() {
       )}
 
       {/* ====================================================================
-          TAB 2: FREE (NO PC) — ULTRA-CLEAN APP-FIRST CATALOG
+          TAB 2: FREE (NO PC) — A7PASS INVISIBLE DAEMON IN-TELEGRAM STORE
          ==================================================================== */}
       {signerTab === 'free' && (
         <div className="space-y-3.5">
-          {/* Compact Top Engine Status Card */}
-          <LiquidGlassCard className="p-3.5 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <div
-                className="h-10 w-10 rounded-[14px] flex items-center justify-center shrink-0"
-                style={{
-                  background: a7StoreReady ? 'var(--lg-success-bg)' : '#0284c7',
-                  border: a7StoreReady ? '1px solid var(--lg-success-border)' : 'none',
-                }}
-              >
-                {a7StoreReady ? (
-                  <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                ) : (
-                  <Terminal className="h-5 w-5 text-white" />
-                )}
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <p className="text-[13px] font-bold leading-snug truncate">
-                    {a7StoreReady ? 'A7Pass Bridge Ready' : 'A7Pass Bridge'}
-                  </p>
-                  {iosInfo.supportsPcFreePairing && (
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0"
-                      style={{
-                        background: 'var(--lg-success-bg)',
-                        color: 'var(--lg-success-text)',
-                        border: '1px solid var(--lg-success-border)',
-                      }}
-                    >
-                      {iosInfo.displayLabel}
-                    </span>
+          {/* Top Live Background Engine Control Card */}
+          <LiquidGlassCard className="p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div
+                  className="h-10 w-10 rounded-[14px] flex items-center justify-center shrink-0"
+                  style={{
+                    background: bridgeState.connected
+                      ? 'var(--lg-success-bg)'
+                      : bridgeState.status === 'needs_setup'
+                        ? 'rgba(245, 158, 11, 0.16)'
+                        : '#0284c7',
+                    border: bridgeState.connected
+                      ? '1px solid var(--lg-success-border)'
+                      : bridgeState.status === 'needs_setup'
+                        ? '1px solid rgba(245, 158, 11, 0.4)'
+                        : 'none',
+                  }}
+                >
+                  {bridgeState.connected ? (
+                    <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                  ) : connectingBridge ? (
+                    <Sparkles className="h-5 w-5 text-white animate-spin" />
+                  ) : bridgeState.status === 'needs_setup' ? (
+                    <AlertTriangle className="h-5 w-5 text-amber-500" />
+                  ) : (
+                    <Terminal className="h-5 w-5 text-white" />
                   )}
                 </div>
-                <p className="text-[11.5px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
-                  {a7StoreReady
-                    ? 'Auto-VPN + 1-tap silent install • Zero typing'
-                    : '3-tap setup once • Auto-VPN + zero terminal typing'}
-                </p>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-[13px] font-bold leading-snug truncate">
+                      {bridgeState.connected
+                        ? 'Engine Connected'
+                        : connectingBridge
+                          ? 'Connecting Engine...'
+                          : bridgeState.status === 'needs_setup'
+                            ? '1-Time Setup Needed'
+                            : 'A7Pass Background Engine'}
+                    </p>
+                    {bridgeState.connected ? (
+                      <span
+                        className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0"
+                        style={{
+                          background: 'var(--lg-success-bg)',
+                          color: 'var(--lg-success-text)',
+                          border: '1px solid var(--lg-success-border)',
+                        }}
+                      >
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                        Background Active
+                      </span>
+                    ) : (
+                      iosInfo.supportsPcFreePairing && (
+                        <span
+                          className="rounded-full px-2 py-0.5 text-[10px] font-bold shrink-0"
+                          style={{
+                            background: 'var(--lg-success-bg)',
+                            color: 'var(--lg-success-text)',
+                            border: '1px solid var(--lg-success-border)',
+                          }}
+                        >
+                          {iosInfo.displayLabel}
+                        </span>
+                      )
+                    )}
+                  </div>
+                  <p
+                    className="text-[11.5px] truncate"
+                    style={{ color: 'var(--lg-text-secondary)' }}
+                  >
+                    {bridgeState.connected
+                      ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.0'} • Stay inside Telegram`
+                      : bridgeState.status === 'needs_setup'
+                        ? 'Finish one-time Pairing & Apple ID in A7Store'
+                        : a7StoreReady
+                          ? 'Tap Connect Engine to install apps silently in-app'
+                          : '3-tap setup once • Silent background installs'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                {bridgeState.connected ? (
+                  <button
+                    type="button"
+                    disabled={sendingBridgeCmd}
+                    onClick={() => {
+                      haptics.impact('light');
+                      void sendBridgeCommand({ action: 'stop' }).then(() => {
+                        setBridgeState({ connected: false, status: 'offline' });
+                        showToast('info', 'Background engine stopped.');
+                      });
+                    }}
+                    className="rounded-full px-3 py-1.5 text-[11px] font-bold text-rose-600"
+                    style={{
+                      background: 'rgba(244, 63, 94, 0.12)',
+                      border: '1px solid rgba(244, 63, 94, 0.3)',
+                    }}
+                  >
+                    Stop
+                  </button>
+                ) : a7StoreReady ? (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={LIQUID_SPRING}
+                    onClick={() => handleConnectEngine()}
+                    className="rounded-full px-3.5 py-2 text-[11.5px] font-bold text-white bg-emerald-600 shadow-sm"
+                  >
+                    {connectingBridge ? 'Waiting...' : 'Connect Engine'}
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.96 }}
+                    transition={LIQUID_SPRING}
+                    onClick={() => {
+                      haptics.selection();
+                      setSelectedFreeApp(null);
+                      setShowA7SetupSheet(true);
+                    }}
+                    className="rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"
+                  >
+                    Setup (3 Taps)
+                  </motion.button>
+                )}
+
+                {a7StoreReady && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.selection();
+                      setSelectedFreeApp(null);
+                      setShowA7SetupSheet(true);
+                    }}
+                    className="rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    Setup
+                  </button>
+                )}
               </div>
             </div>
 
-            {a7StoreReady ? (
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleInstallFreeApp()}
-                  className="rounded-full px-3 py-1.5 text-[11.5px] font-bold text-white bg-emerald-600"
-                >
-                  Open
-                </button>
+            {/* Explicit Wi-Fi / Clash Mi VPN Diagnostic Banner */}
+            {bridgeState.connected && bridgeState.networkError && bridgeState.networkMessage && (
+              <div
+                className="rounded-[14px] p-2.5 flex items-center justify-between gap-2 text-[11.5px]"
+                style={{
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  border: '1px solid rgba(245, 158, 11, 0.35)',
+                }}
+              >
+                <div className="flex items-start gap-2 min-w-0">
+                  <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+                  <p className="leading-snug">{bridgeState.networkMessage}</p>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
-                    haptics.selection();
-                    setSelectedFreeApp(null);
-                    setShowA7SetupSheet(true);
+                    haptics.impact('light');
+                    void sendBridgeCommand({ action: 'ping' }).then(() => void fetchBridgeState());
                   }}
-                  className="rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
-                  style={{
-                    background: 'var(--lg-btn-sec-bg)',
-                    border: '1px solid var(--lg-btn-sec-border)',
-                    color: 'var(--lg-btn-sec-text)',
-                  }}
+                  className="shrink-0 rounded-full px-2.5 py-1 text-[11px] font-bold bg-amber-500 text-slate-950"
                 >
-                  Setup
+                  Recheck
                 </button>
               </div>
-            ) : (
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                transition={LIQUID_SPRING}
-                onClick={() => {
-                  haptics.selection();
-                  setSelectedFreeApp(null);
-                  setShowA7SetupSheet(true);
+            )}
+
+            {/* Live Background Task Progress Bar (Rendered right inside Telegram Mini App!) */}
+            {bridgeState.task && !bridgeState.task.done && (
+              <div
+                className="rounded-[16px] p-3 space-y-2"
+                style={{
+                  background: 'var(--lg-surface-subtle)',
+                  border: '1px solid var(--lg-accent-solid)',
                 }}
-                className="shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"
               >
-                Setup (3 Taps)
-              </motion.button>
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className="font-bold flex items-center gap-1.5 truncate">
+                    <Sparkles className="h-3.5 w-3.5 text-sky-500 animate-spin shrink-0" />
+                    <span className="truncate">{bridgeState.task.title || 'Working...'}</span>
+                  </span>
+                  {typeof bridgeState.task.progress === 'number' && (
+                    <span className="font-mono text-[11px] font-bold text-sky-500 shrink-0">
+                      {bridgeState.task.progress}%
+                    </span>
+                  )}
+                </div>
+                <p className="text-[11px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
+                  {bridgeState.task.step || 'Running silently in background...'}
+                </p>
+                <div className="h-1.5 w-full rounded-full overflow-hidden bg-slate-400/25">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-500"
+                    style={{
+                      width: `${
+                        typeof bridgeState.task.progress === 'number'
+                          ? Math.max(8, Math.min(100, bridgeState.task.progress))
+                          : 45
+                      }%`,
+                    }}
+                  />
+                </div>
+              </div>
             )}
           </LiquidGlassCard>
 
@@ -1476,7 +1798,9 @@ export function SignerView() {
               <div>
                 <h2 className="text-[16px] font-bold tracking-tight">A7Store Free Catalog</h2>
                 <p className="text-[11.5px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                  Live apps from A7SHOP Official Repo • 0 DZD
+                  {bridgeState.connected
+                    ? '1-tap silent background installs • Stay in Telegram'
+                    : 'Live apps from A7SHOP Official Repo • 0 DZD'}
                 </p>
               </div>
               <button
@@ -1523,74 +1847,106 @@ export function SignerView() {
               </div>
             ) : (
               <div className="space-y-2.5">
-                {filteredFreeApps.map((app) => (
-                  <div
-                    key={`${app.bundleId}-${app.version}`}
-                    className="rounded-[18px] p-3 flex items-center justify-between gap-3"
-                    style={{
-                      background: 'var(--lg-surface-subtle)',
-                      border: '1px solid var(--lg-border-strong)',
-                    }}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      {app.iconUrl ? (
-                        <img
-                          src={app.iconUrl}
-                          alt={app.name}
-                          className="h-12 w-12 rounded-[14px] object-cover shrink-0 border border-slate-200/40"
-                        />
-                      ) : (
-                        <div className="h-12 w-12 rounded-[14px] bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shrink-0">
-                          <AppWindow className="h-6 w-6 text-white" />
+                {filteredFreeApps.map((app) => {
+                  const isInstallingThis =
+                    Boolean(bridgeState.task && !bridgeState.task.done) &&
+                    (activeInstallAppName === app.name ||
+                      bridgeState.task?.title.toLowerCase().includes(app.name.toLowerCase()));
+                  const pct =
+                    isInstallingThis && typeof bridgeState.task?.progress === 'number'
+                      ? bridgeState.task.progress
+                      : null;
+
+                  return (
+                    <div
+                      key={`${app.bundleId}-${app.version}`}
+                      className="rounded-[18px] p-3 space-y-2"
+                      style={{
+                        background: 'var(--lg-surface-subtle)',
+                        border: `1px solid ${isInstallingThis ? 'var(--lg-accent-solid)' : 'var(--lg-border-strong)'}`,
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {app.iconUrl ? (
+                            <img
+                              src={app.iconUrl}
+                              alt={app.name}
+                              className="h-12 w-12 rounded-[14px] object-cover shrink-0 border border-slate-200/40"
+                            />
+                          ) : (
+                            <div className="h-12 w-12 rounded-[14px] bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shrink-0">
+                              <AppWindow className="h-6 w-6 text-white" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-[14px] font-bold truncate">{app.name}</p>
+                              <span
+                                className="rounded-full px-1.5 py-0.5 text-[10px] font-bold shrink-0"
+                                style={{
+                                  background: 'var(--lg-btn-sec-bg)',
+                                  border: '1px solid var(--lg-btn-sec-border)',
+                                  color: 'var(--lg-accent)',
+                                }}
+                              >
+                                v{app.version}
+                              </span>
+                            </div>
+                            <p
+                              className="text-[11.5px] truncate mt-0.5"
+                              style={{ color: 'var(--lg-text-secondary)' }}
+                            >
+                              {formatBytes(app.sizeBytes)} • {app.developerName}
+                            </p>
+                            {app.description && (
+                              <p
+                                className="text-[11px] line-clamp-1 mt-0.5"
+                                style={{ color: 'var(--lg-text-muted)' }}
+                              >
+                                {app.description}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <motion.button
+                          type="button"
+                          whileTap={{ scale: 0.95 }}
+                          transition={LIQUID_SPRING}
+                          disabled={sendingBridgeCmd || (bridgeState.status === 'busy' && !isInstallingThis)}
+                          onClick={() =>
+                            handleInstallFreeApp({
+                              name: app.name,
+                              downloadUrl: app.downloadUrl,
+                            })
+                          }
+                          className="shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-emerald-600 shadow-sm disabled:opacity-45"
+                        >
+                          {isInstallingThis
+                            ? pct !== null
+                              ? `${pct}%`
+                              : 'Installing...'
+                            : 'Install Free'}
+                        </motion.button>
+                      </div>
+
+                      {isInstallingThis && bridgeState.task && (
+                        <div className="space-y-1 pt-0.5">
+                          <p className="text-[11px] truncate" style={{ color: 'var(--lg-accent)' }}>
+                            {bridgeState.task.step || 'Installing silently in background...'}
+                          </p>
+                          <div className="h-1.5 w-full rounded-full overflow-hidden bg-slate-400/25">
+                            <div
+                              className="h-full rounded-full bg-gradient-to-r from-sky-500 to-emerald-500 transition-all duration-500"
+                              style={{ width: `${pct !== null ? Math.max(8, pct) : 45}%` }}
+                            />
+                          </div>
                         </div>
                       )}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <p className="text-[14px] font-bold truncate">{app.name}</p>
-                          <span
-                            className="rounded-full px-1.5 py-0.5 text-[10px] font-bold shrink-0"
-                            style={{
-                              background: 'var(--lg-btn-sec-bg)',
-                              border: '1px solid var(--lg-btn-sec-border)',
-                              color: 'var(--lg-accent)',
-                            }}
-                          >
-                            v{app.version}
-                          </span>
-                        </div>
-                        <p
-                          className="text-[11.5px] truncate mt-0.5"
-                          style={{ color: 'var(--lg-text-secondary)' }}
-                        >
-                          {formatBytes(app.sizeBytes)} • {app.developerName}
-                        </p>
-                        {app.description && (
-                          <p
-                            className="text-[11px] line-clamp-1 mt-0.5"
-                            style={{ color: 'var(--lg-text-muted)' }}
-                          >
-                            {app.description}
-                          </p>
-                        )}
-                      </div>
                     </div>
-
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      transition={LIQUID_SPRING}
-                      onClick={() =>
-                        handleInstallFreeApp({
-                          name: app.name,
-                          downloadUrl: app.downloadUrl,
-                        })
-                      }
-                      className="shrink-0 rounded-full px-3.5 py-2 text-[12px] font-bold text-white bg-emerald-600 shadow-sm"
-                    >
-                      Install Free
-                    </motion.button>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
@@ -1617,8 +1973,9 @@ export function SignerView() {
                   type="button"
                   whileTap={{ scale: 0.95 }}
                   transition={LIQUID_SPRING}
+                  disabled={sendingBridgeCmd || bridgeState.status === 'busy'}
                   onClick={handleInstallCustomFreeUrl}
-                  className="shrink-0 rounded-full px-3.5 py-2 text-[11.5px] font-bold text-white bg-sky-600"
+                  className="shrink-0 rounded-full px-3.5 py-2 text-[11.5px] font-bold text-white bg-sky-600 disabled:opacity-45"
                 >
                   Install
                 </motion.button>
@@ -1646,6 +2003,98 @@ export function SignerView() {
               </button>
             </div>
           </LiquidGlassCard>
+
+          {/* My Installed Apps (7-Day) + 1-Tap Background Refresh All */}
+          {bridgeState.installedApps && bridgeState.installedApps.length > 0 && (
+            <LiquidGlassCard className="p-4 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-[15px] font-bold tracking-tight">My Installed Apps</h3>
+                  <p className="text-[11px]" style={{ color: 'var(--lg-text-secondary)' }}>
+                    7-day free sideloaded apps • Renew silently in background
+                  </p>
+                </div>
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.95 }}
+                  transition={LIQUID_SPRING}
+                  disabled={!bridgeState.connected || sendingBridgeCmd || bridgeState.status === 'busy'}
+                  onClick={() => {
+                    haptics.impact('medium');
+                    void sendBridgeCommand({ action: 'refresh_all' }).then((ok) => {
+                      if (ok) {
+                        showToast('success', 'Refreshing all 7-day apps silently in background...');
+                        void fetchBridgeState();
+                      }
+                    });
+                  }}
+                  className="shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-bold text-white bg-sky-600 disabled:opacity-45"
+                >
+                  Refresh All
+                </motion.button>
+              </div>
+
+              <div className="space-y-2">
+                {bridgeState.installedApps.map((app) => (
+                  <div
+                    key={app.bundleId}
+                    className="rounded-[14px] p-2.5 flex items-center justify-between gap-2.5"
+                    style={{
+                      background: 'var(--lg-surface-subtle)',
+                      border: '1px solid var(--lg-border)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-[13px] font-semibold truncate">{app.name}</p>
+                      <p className="text-[11px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
+                        {app.version ? `v${app.version} • ` : ''}
+                        {app.originalId}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[10.5px] font-bold"
+                        style={{
+                          background:
+                            app.daysLeft <= 2 ? 'rgba(245, 158, 11, 0.16)' : 'var(--lg-success-bg)',
+                          color: app.daysLeft <= 2 ? '#d97706' : 'var(--lg-success-text)',
+                          border:
+                            app.daysLeft <= 2
+                              ? '1px solid rgba(245, 158, 11, 0.35)'
+                              : '1px solid var(--lg-success-border)',
+                        }}
+                      >
+                        {app.daysLeft}d left
+                      </span>
+                      {bridgeState.connected && (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${app.name}`}
+                          disabled={bridgeState.status === 'busy'}
+                          onClick={() => {
+                            haptics.impact('light');
+                            void sendBridgeCommand({
+                              action: 'delete',
+                              bundleId: app.bundleId,
+                              name: app.name,
+                            }).then((ok) => {
+                              if (ok) {
+                                showToast('info', `Removing ${app.name} in background...`);
+                                void fetchBridgeState();
+                              }
+                            });
+                          }}
+                          className="h-7 w-7 rounded-full flex items-center justify-center text-rose-500 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </LiquidGlassCard>
+          )}
         </div>
       )}
 
@@ -2307,17 +2756,18 @@ export function SignerView() {
                     onClick={() => {
                       haptics.notify('success');
                       markA7StoreReady(true);
+                      setConnectingBridge(true);
                       setShowA7SetupSheet(false);
                       showToast(
                         'success',
-                        'Launching A7Pass Bridge: connecting VPN & auto-installing A7Store...'
+                        'Updating to A7Store v1.5.0 & starting invisible background engine...'
                       );
-                      triggerA7PassBridge(edgeOrigin, bridgeBootstrapCmd, 'Auto-Install A7Store');
+                      triggerA7PassBridge(edgeOrigin, bridgeBootstrapCmd, 'Install v1.5.0 Engine');
                     }}
                     className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-emerald-600 shadow-sm"
                   >
                     <Sparkles className="h-4 w-4 shrink-0" />
-                    <span>Auto-Install A7Store Engine (1-Tap)</span>
+                    <span>Auto-Install / Update v1.5.0 Engine (1-Tap)</span>
                   </motion.button>
                 </div>
               </div>
@@ -2331,18 +2781,12 @@ export function SignerView() {
                   markA7StoreReady(true);
                   setShowA7SetupSheet(false);
                   if (selectedFreeApp?.downloadUrl) {
-                    showToast(
-                      'success',
-                      `A7Pass Bridge ready! Installing ${selectedFreeApp.name}...`
-                    );
-                    triggerA7PassBridge(
-                      edgeOrigin,
-                      `a7store install ${selectedFreeApp.downloadUrl}`,
-                      selectedFreeApp.name
-                    );
+                    handleConnectEngine({
+                      name: selectedFreeApp.name,
+                      downloadUrl: selectedFreeApp.downloadUrl,
+                    });
                   } else {
-                    showToast('success', 'A7Pass Bridge marked Ready! Opening A7Store...');
-                    triggerA7PassBridge(edgeOrigin, 'a7store', 'A7Store');
+                    handleConnectEngine();
                   }
                 }}
                 className="w-full rounded-full py-3 px-4 flex items-center justify-center gap-2 text-[13.5px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"
@@ -2350,8 +2794,8 @@ export function SignerView() {
                 <Check className="h-4 w-4" />
                 <span>
                   {selectedFreeApp?.name
-                    ? `Bridge Ready — Install ${selectedFreeApp.name}`
-                    : 'I Already Set It Up — Launch A7Store'}
+                    ? `Connect Engine & Install ${selectedFreeApp.name}`
+                    : 'I Already Installed v1.5.0 — Connect Engine'}
                 </span>
               </motion.button>
 

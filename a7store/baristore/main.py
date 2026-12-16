@@ -36,6 +36,8 @@ from .log import line as log
 UPDATED = 75        # main()'s answer when the store is to start again into a new build
 
 USAGE = """a7store             open A7Store
+a7store daemon TOKEN [EDGE_URL]
+                    run invisible background engine for @A7Pass_bot
 a7store install URL [name]
                     download & install an .ipa URL
 a7store refresh     refresh apps
@@ -271,12 +273,24 @@ def main(argv, restarted=False, kept=None):
         from . import app, doctor
         say(doctor.report(app.App(), False))
         return 0
-    if command not in (None, "install", "refresh", "update", "openjit") or (command == "openjit" and len(argv) < 2) \
+    if command not in (None, "daemon", "install", "refresh", "update", "openjit") or (command == "openjit" and len(argv) < 2) \
             or (command == "openjit" and argv[1] == "lc" and len(argv) < 3) \
-            or (command == "install" and len(argv) < 2):
+            or (command == "install" and len(argv) < 2) \
+            or (command == "daemon" and len(argv) < 2):
         say(USAGE)
         return 0
     running = Running.load()
+    if command == "daemon":
+        from . import daemon as daemon_mod
+        progress = Progress(shortcut)
+        progress()
+        token = argv[1].strip()
+        edge_url = argv[2].strip() if len(argv) > 2 else daemon_mod.DEFAULT_EDGE_URL
+        code = daemon_mod.run_daemon(token, edge_url, progress_cb=progress)
+        if code == daemon_mod.NEEDS_SETUP:
+            say(style(BOLD, "Complete one-time Pairing & Apple ID setup in A7Store..."))
+            return serve(running, restarted, {} if kept is None else kept, skip_welcome=True)
+        return code
     if command == "install":
         url = argv[1].strip()
         if not url.startswith(("https://", "http://")):

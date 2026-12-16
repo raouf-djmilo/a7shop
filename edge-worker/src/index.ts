@@ -1013,7 +1013,7 @@ tun:
 });
 
 app.get('/free/version.txt', () => {
-  return new Response('VERSION = "1.4.6"\n', {
+  return new Response('VERSION = "1.5.0"\n', {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1021,6 +1021,178 @@ app.get('/free/version.txt', () => {
       'Cache-Control': 'no-cache',
     },
   });
+});
+
+// ---------------------------------------------------------------------------
+// 5d. A7PASS INVISIBLE DAEMON RELAY (`/bridge/session/:token/*`)
+//     Strongly-consistent R2-backed command & live-status relay (NO KV!).
+//     Bridges `a7store daemon` running silently in a-Shell mini <-> Telegram Mini App
+//     over pure HTTPS, bypassing iOS WKWebView `http://127.0.0.1` Mixed Content/ATS.
+// ---------------------------------------------------------------------------
+const BRIDGE_TOKEN_REGEX = /^[0-9a-f]{24,64}$/i;
+const ALLOWED_BRIDGE_ACTIONS = new Set(['install_url', 'refresh_all', 'delete', 'ping', 'stop']);
+
+function buildBridgeCorsHeaders(originHeader: string | undefined): Record<string, string> {
+  const origin =
+    originHeader && ALLOWED_UPLOAD_ORIGINS.has(originHeader)
+      ? originHeader
+      : 'https://app9236479976.tgcloud.ai';
+  return {
+    'Access-Control-Allow-Origin': origin,
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Cache-Control': 'no-store',
+    Vary: 'Origin',
+  };
+}
+
+app.options('/bridge/session/*', (c) => {
+  return new Response(null, {
+    status: 204,
+    headers: buildBridgeCorsHeaders(c.req.header('Origin')),
+  });
+});
+
+// Daemon publishes throttled status + installed apps list to R2
+app.post('/bridge/session/:token/state', async (c) => {
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400);
+  }
+  const raw = await c.req.text();
+  if (raw.length > 65536) {
+    return c.json({ error: 'State payload too large' }, 413);
+  }
+  let parsed: Record<string, unknown>;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return c.json({ error: 'Invalid JSON' }, 400);
+  }
+
+  const enriched = {
+    ...parsed,
+    serverUpdatedAt: Date.now(),
+  };
+
+  await c.env.A7_BUCKET.put(`bridge/sessions/${token}/state.json`, JSON.stringify(enriched), {
+    httpMetadata: { contentType: 'application/json; charset=utf-8' },
+  });
+
+  return c.json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
+});
+
+// Mini App polls live daemon status, progress bar, and installed apps list from R2
+app.get('/bridge/session/:token/state', async (c) => {
+  const cors = buildBridgeCorsHeaders(c.req.header('Origin'));
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400, cors);
+  }
+
+  const obj = await c.env.A7_BUCKET.get(`bridge/sessions/${token}/state.json`);
+  if (!obj) {
+    return c.json({ connected: false, status: 'offline' }, 200, cors);
+  }
+
+  const state = await obj.json<Record<string, unknown>>();
+  const updatedAt = Number(state.serverUpdatedAt || 0);
+  const ageMs = Date.now() - updatedAt;
+  const stale = !Number.isFinite(updatedAt) || ageMs > 30000;
+  const rawStatus = String(state.status || 'online');
+
+  return c.json(
+    {
+      ...state,
+      connected: !stale && rawStatus !== 'offline',
+      status: stale && rawStatus !== 'needs_setup' ? 'offline' : rawStatus,
+      ageMs,
+    },
+    200,
+    cors
+  );
+});
+
+// Mini App queues a command (install_url / refresh_all / delete / stop) for the background daemon
+app.post('/bridge/session/:token/cmd', async (c) => {
+  const cors = buildBridgeCorsHeaders(c.req.header('Origin'));
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400, cors);
+  }
+
+  let body: {
+    id?: string;
+    action?: string;
+    url?: string;
+    name?: string;
+    bundleId?: string;
+  };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400, cors);
+  }
+
+  const action = String(body.action || '').trim();
+  if (!ALLOWED_BRIDGE_ACTIONS.has(action)) {
+    return c.json({ error: 'Unsupported command action' }, 400, cors);
+  }
+
+  if (action === 'install_url') {
+    const url = String(body.url || '').trim();
+    if (!url.startsWith('https://')) {
+      return c.json({ error: 'install_url requires an https:// .ipa link' }, 400, cors);
+    }
+  }
+
+  const cmd = {
+    id: String(body.id || crypto.randomUUID()),
+    action,
+    url: typeof body.url === 'string' ? body.url.trim().slice(0, 1000) : undefined,
+    name: typeof body.name === 'string' ? body.name.trim().slice(0, 120) : undefined,
+    bundleId: typeof body.bundleId === 'string' ? body.bundleId.trim().slice(0, 180) : undefined,
+    createdAt: Date.now(),
+  };
+
+  await c.env.A7_BUCKET.put(`bridge/sessions/${token}/cmd.json`, JSON.stringify(cmd), {
+    httpMetadata: { contentType: 'application/json; charset=utf-8' },
+  });
+
+  return c.json({ ok: true, id: cmd.id }, 200, cors);
+});
+
+// Daemon polls for next command (at-most-once delivery: consumes & deletes cmd.json)
+app.get('/bridge/session/:token/next', async (c) => {
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400);
+  }
+
+  const key = `bridge/sessions/${token}/cmd.json`;
+  const obj = await c.env.A7_BUCKET.get(key);
+  if (!obj) {
+    return c.json({ hasCommand: false }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  const command = await obj.json<Record<string, unknown>>();
+  await c.env.A7_BUCKET.delete(key);
+  return c.json({ hasCommand: true, command }, 200, { 'Cache-Control': 'no-store' });
+});
+
+// Daemon cleans up session files from R2 upon graceful exit / 10m idle shutdown
+app.delete('/bridge/session/:token', async (c) => {
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400);
+  }
+
+  await Promise.all([
+    c.env.A7_BUCKET.delete(`bridge/sessions/${token}/state.json`),
+    c.env.A7_BUCKET.delete(`bridge/sessions/${token}/cmd.json`),
+  ]);
+
+  return c.json({ ok: true, cleaned: true }, 200, { 'Cache-Control': 'no-store' });
 });
 
 // HTTPS Safari Bounce for iOS Custom Schemes (`shortcuts://`, `clashmi://`, `ashellmini://`, `sidestore://`)
@@ -1161,6 +1333,7 @@ fi
 if [ "$ok" = 1 ]; then
   rm -rf "$APP.old"
   [ -d "$APP" ] && mv "$APP" "$APP.old"
+  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore"
   mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" || ok=0
   if [ "$ok" = 1 ]; then
     rm -rf "$APP.old"
@@ -1174,8 +1347,8 @@ if [ "$ok" = 1 ]; then
   python3 "$DOCS/bin/a7store" --version
   echo ""
   echo "========================================================"
-  echo " A7Store Installed! (A7SHOP Official Repo Pre-Loaded)"
-  echo " Type: a7store  (and press Return)"
+  echo " A7Store v1.5.0 Ready! (Invisible Daemon + A7SHOP Repo)"
+  echo " Return to @A7Pass_bot in Telegram & tap Connect Engine."
   echo "========================================================"
 fi
 `;
