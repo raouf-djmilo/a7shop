@@ -2258,14 +2258,14 @@ export function SignerView() {
                 <p className="text-[13px] font-bold">3. Add A7Pass Bridge &amp; Auto-Install</p>
                 {a7passShortcutUrl ? (
                   <p className="text-[11.5px] leading-relaxed opacity-95">
-                    Add the official <strong>A7Pass Bridge</strong> Shortcut once, then tap{' '}
+                    Add the official <strong>A7Pass</strong> Shortcut once, then tap{' '}
                     <strong>Auto-Install Engine</strong> — VPN connects &amp; A7Store installs
                     automatically!
                   </p>
                 ) : (
                   <div className="text-[11.5px] leading-relaxed opacity-95 space-y-1">
                     <p>
-                      Create a Shortcut named <strong>A7Pass Bridge</strong> in Apple Shortcuts:
+                      Create a Shortcut named <strong>A7Pass</strong> in Apple Shortcuts:
                     </p>
                     <p className="font-mono text-[10.5px]">
                       1) Set VPN → Connect → Clash Mi
@@ -2295,7 +2295,7 @@ export function SignerView() {
                     <ExternalLink className="h-3.5 w-3.5 text-sky-600 shrink-0" />
                     <span>
                       {a7passShortcutUrl
-                        ? 'Add A7Pass Bridge Shortcut (iCloud)'
+                        ? 'Add A7Pass Shortcut (iCloud)'
                         : 'Open Apple Shortcuts'}
                     </span>
                   </button>

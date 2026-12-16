@@ -1082,23 +1082,24 @@ app.get('/free/launch', (c) => {
     );
   }
 
-  // Default: `bridge` -> run `A7Pass Bridge` Shortcut with command text input
+  // Default: `bridge` -> run `A7Pass` Shortcut with command text input
   const rawCmd = (c.req.query('cmd') || 'a7store').trim().slice(0, 600);
   const label = (c.req.query('label') || 'A7Store').trim().slice(0, 80);
+  const shortcutName = (c.req.query('name') || 'A7Pass').trim().slice(0, 60) || 'A7Pass';
   const deepLink =
-    `shortcuts://run-shortcut?name=${encodeURIComponent('A7Pass Bridge')}` +
+    `shortcuts://run-shortcut?name=${encodeURIComponent(shortcutName)}` +
     `&input=text&text=${encodeURIComponent(rawCmd)}`;
 
   return c.html(
     buildBridgeLaunchHtml({
-      title: `A7Pass Bridge — ${label}`,
+      title: `A7Pass — ${label}`,
       subtitle: 'Tap Open when iOS asks to connect Clash Mi VPN and run A7Store automatically.',
       buttonLabel: `Launch ${label} Now`,
       deepLink,
       botUsername,
       secondaryHref: 'shortcuts://',
-      secondaryLabel: 'Open Shortcuts App (if not created yet)',
-      hint: 'Requires the "A7Pass Bridge" Shortcut in Apple Shortcuts. Tap the button above if it did not open automatically.',
+      secondaryLabel: 'Open Shortcuts App (if not added yet)',
+      hint: `Requires the "${shortcutName}" Shortcut in Apple Shortcuts. Tap the button above if it did not open automatically.`,
     })
   );
 });
