@@ -13,12 +13,10 @@ import {
   ExternalLink,
   FileArchive,
   FileKey2,
-  Gift,
   Globe,
   ImagePlus,
   Layers,
   Lock,
-  Rocket,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -33,7 +31,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import type {
-  BootstrapApp,
   CertSource,
   CuratedRepo,
   OcspCheckResult,
@@ -70,11 +67,10 @@ export function SignerView() {
   const vaultCerts = useAppStore((s) => s.vaultCerts);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const setSelectedCategory = useAppStore((s) => s.setSelectedCategory);
-  const setInviteSheetOpen = useAppStore((s) => s.setInviteSheetOpen);
-  const referralThreshold = useAppStore((s) => s.referralThreshold);
   const refreshSigningJobs = useAppStore((s) => s.refreshSigningJobs);
   const refreshVaultCerts = useAppStore((s) => s.refreshVaultCerts);
   const showToast = useAppStore((s) => s.showToast);
+  const clearToast = useAppStore((s) => s.clearToast);
 
   const ipaInputRef = useRef<HTMLInputElement | null>(null);
   const p12InputRef = useRef<HTMLInputElement | null>(null);
@@ -84,28 +80,68 @@ export function SignerView() {
   const ocspP12Ref = useRef<HTMLInputElement | null>(null);
   const ocspProvRef = useRef<HTMLInputElement | null>(null);
 
-  // 3-way IPA Source (`file` | `url` | `repos`)
-  const [ipaMode, setIpaMode] = useState<'file' | 'url' | 'repos'>('file');
+  const hasVaultCert = vaultCerts.length > 0;
+  const hasManagedCert = user?.certStatus === 'active';
+  const hasReadyCert = hasVaultCert || hasManagedCert;
+  const iosInfo = useMemo(() => parseIosBuildInfo(user?.iosVersion), [user?.iosVersion]);
+
+  // Top-level 2-Mode Switcher: Cloud OTA (1-Year) vs Free (No PC)
+  const userPickedTabRef = useRef(false);
+  const [signerTab, setSignerTab] = useState<'cloud' | 'free'>(() =>
+    !hasReadyCert && iosInfo.supportsPcFreePairing ? 'free' : 'cloud'
+  );
+
+  useEffect(() => {
+    if (userPickedTabRef.current) return;
+    if (!hasReadyCert && iosInfo.supportsPcFreePairing) {
+      setSignerTab('free');
+    } else if (hasReadyCert) {
+      setSignerTab('cloud');
+    }
+  }, [hasReadyCert, iosInfo.supportsPcFreePairing]);
+
+  const switchSignerTab = (tab: 'cloud' | 'free') => {
+    if (tab === signerTab) return;
+    userPickedTabRef.current = true;
+    haptics.selection();
+    clearToast();
+    setSignerTab(tab);
+  };
+
+  // Dedicated Bottom Sheets (progressive disclosure — zero main-screen clutter)
+  const [showCertModal, setShowCertModal] = useState(false);
+  const [showOcspModal, setShowOcspModal] = useState(false);
+  const [showA7SetupSheet, setShowA7SetupSheet] = useState(false);
+
+  useEffect(() => {
+    const anyOpen = showCertModal || showOcspModal || showA7SetupSheet;
+    return bindTelegramBackButton(anyOpen, () => {
+      if (showCertModal) setShowCertModal(false);
+      else if (showOcspModal) setShowOcspModal(false);
+      else if (showA7SetupSheet) setShowA7SetupSheet(false);
+    });
+  }, [showCertModal, showOcspModal, showA7SetupSheet]);
+
+  // 3-way IPA Source (`repos` | `file` | `url`) — defaults to `repos` for instant 1-tap installs
+  const [ipaMode, setIpaMode] = useState<'repos' | 'file' | 'url'>('repos');
   const [ipaFile, setIpaFile] = useState<File | null>(null);
   const [ipaInfo, setIpaInfo] = useState<ParsedIpaInfo | null>(null);
   const [inspectingIpa, setInspectingIpa] = useState(false);
   const [directIpaUrl, setDirectIpaUrl] = useState('');
   const [isDragging, setIsDragging] = useState(false);
 
-  // Repo Browser & 1-Tap Bootstrap
+  // Repo Browser
   const [a7shopRepoUrl, setA7shopRepoUrl] = useState(
     'https://a7shop-edge-worker.a7flowdzd.workers.dev/repo/a7shop.json'
   );
   const [curatedRepos, setCuratedRepos] = useState<CuratedRepo[]>([]);
-  const [bootstrapApps, setBootstrapApps] = useState<BootstrapApp[]>([]);
   const [repoUrlInput, setRepoUrlInput] = useState('');
   const [repoName, setRepoName] = useState<string | null>(null);
   const [repoApps, setRepoApps] = useState<RepoApp[]>([]);
   const [repoSearch, setRepoSearch] = useState('');
   const [loadingRepo, setLoadingRepo] = useState(false);
 
-  // Top-level 2-Mode Switcher: Cloud OTA (1-Year) vs Free (No PC)
-  const [signerTab, setSignerTab] = useState<'cloud' | 'free'>('cloud');
+  // Free (No PC) App-First Catalog
   const [a7StoreReady, setA7StoreReady] = useState<boolean>(() => {
     try {
       return localStorage.getItem('a7store_engine_ready') === '1';
@@ -113,7 +149,6 @@ export function SignerView() {
       return false;
     }
   });
-  const [showA7SetupSheet, setShowA7SetupSheet] = useState(false);
   const [selectedFreeAppName, setSelectedFreeAppName] = useState<string | null>(null);
   const [freeCatalogApps, setFreeCatalogApps] = useState<RepoApp[]>([]);
   const [freeCatalogLoading, setFreeCatalogLoading] = useState(false);
@@ -128,40 +163,29 @@ export function SignerView() {
     }
   };
 
-  useEffect(() => {
-    return bindTelegramBackButton(showA7SetupSheet, () => setShowA7SetupSheet(false));
-  }, [showA7SetupSheet]);
-
-  // Auto-detected certificate state + progressive disclosure toggles
-  const hasVaultCert = vaultCerts.length > 0;
-  const hasManagedCert = user?.certStatus === 'active';
-  const hasReadyCert = hasVaultCert || hasManagedCert;
-
+  // Certificate Vault & Dedicated `.p12` Activation Modal State
   const [selectedVaultCertId, setSelectedVaultCertId] = useState<number>(vaultCerts[0]?.id ?? 0);
-  const [useOwnByoc, setUseOwnByoc] = useState(false);
-  const [showCertSwitcher, setShowCertSwitcher] = useState(false);
   const [p12File, setP12File] = useState<File | null>(null);
   const [provFile, setProvFile] = useState<File | null>(null);
   const [p12Password, setP12Password] = useState('');
-  const [saveToVault, setSaveToVault] = useState(true);
   const [vaultLabel, setVaultLabel] = useState('');
+  const [savingCert, setSavingCert] = useState(false);
 
-  // Collapsible sections for effortless UX
+  // Collapsible Advanced Customization (collapsed by default)
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showInspector, setShowInspector] = useState(false);
-
-  // Customization Engine
   const [customAppName, setCustomAppName] = useState('');
   const [customBundleId, setCustomBundleId] = useState('');
   const [tweakFiles, setTweakFiles] = useState<File[]>([]);
   const [customIconFile, setCustomIconFile] = useState<File | null>(null);
+
+  // Signing Pipeline + Render Free Cold-Start & Async Polling
   const [signing, setSigning] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
   const [slowEngineHint, setSlowEngineHint] = useState(false);
   const lastPrewarmAtRef = useRef<number>(0);
   const prevJobStatusRef = useRef<Map<string, string>>(new Map());
 
-  // OCSP & Provisioning Inspector state
+  // OCSP & Provisioning Inspector Modal State
   const [ocspSource, setOcspSource] = useState<'vault' | 'file'>(hasVaultCert ? 'vault' : 'file');
   const [ocspP12File, setOcspP12File] = useState<File | null>(null);
   const [ocspProvFile, setOcspProvFile] = useState<File | null>(null);
@@ -173,6 +197,8 @@ export function SignerView() {
     if (vaultCerts.length > 0 && !vaultCerts.some((c) => c.id === selectedVaultCertId)) {
       setSelectedVaultCertId(vaultCerts[0].id);
       setOcspSource('vault');
+    } else if (vaultCerts.length === 0) {
+      setOcspSource('file');
     }
   }, [vaultCerts, selectedVaultCertId]);
 
@@ -181,68 +207,16 @@ export function SignerView() {
       .then((res) => {
         if (res.a7shopRepoUrl) setA7shopRepoUrl(res.a7shopRepoUrl);
         setCuratedRepos(res.repos);
-        setBootstrapApps(res.bootstrapApps);
       })
       .catch(() => {});
   }, []);
 
-  const loadFreeCatalog = (url: string) => {
-    setFreeCatalogLoading(true);
-    callServerless('fetchRepoApps', { repoUrl: url })
-      .then((res) => setFreeCatalogApps(res.apps || []))
-      .catch(() => {})
-      .finally(() => setFreeCatalogLoading(false));
-  };
-
-  useEffect(() => {
-    if (signerTab === 'free' && freeCatalogApps.length === 0 && !freeCatalogLoading) {
-      loadFreeCatalog(a7shopRepoUrl);
-    }
-  }, [signerTab, a7shopRepoUrl]);
-
-  const filteredFreeApps = useMemo(() => {
-    const q = freeSearch.trim().toLowerCase();
-    if (!q) return freeCatalogApps;
-    return freeCatalogApps.filter(
-      (a) =>
-        a.name.toLowerCase().includes(q) ||
-        a.bundleId.toLowerCase().includes(q) ||
-        a.description.toLowerCase().includes(q)
-    );
-  }, [freeCatalogApps, freeSearch]);
-
-  const handleOpenA7StoreApp = (appName?: string) => {
-    haptics.impact('medium');
-    if (!a7StoreReady) {
-      setSelectedFreeAppName(appName || null);
-      setShowA7SetupSheet(true);
-      return;
-    }
-    showToast(
-      'success',
-      appName
-        ? `Opening A7Store! Tap "${appName}" on Featured (already pre-loaded).`
-        : 'Opening A7Store in a-Shell mini! Type "a7store" or tap your Home Screen Shortcut.'
-    );
-    openExternalSafariLink('ashellmini://');
-  };
-
-  const activeVaultCert = useMemo(
-    () => vaultCerts.find((c) => c.id === selectedVaultCertId) ?? vaultCerts[0] ?? null,
-    [vaultCerts, selectedVaultCertId]
-  );
-
-  const activeCertDisplayName = activeVaultCert
-    ? activeVaultCert.label
-    : user?.activeCertTier === 'vip'
-      ? 'A7SHOP VIP Certificate'
-      : 'A7SHOP Developer Certificate';
-
-  const iosInfo = useMemo(() => parseIosBuildInfo(user?.iosVersion), [user?.iosVersion]);
   const edgeOrigin = useMemo(
     () => a7shopRepoUrl.replace(/\/repo\/a7shop\.json$/i, ''),
     [a7shopRepoUrl]
   );
+  const freeLoopbackUrl = `${edgeOrigin}/free/loopback.yaml`;
+  const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
 
   // Silent Render Free pre-warm ping when entering Cloud OTA (throttled to once per 8 min)
   useEffect(() => {
@@ -253,7 +227,7 @@ export function SignerView() {
     fetch(`${edgeOrigin}/engine/ping`, { method: 'GET' }).catch(() => {});
   }, [signerTab, edgeOrigin]);
 
-  // Show a friendly cold-start notice if signing dispatch or OCSP takes > 5 seconds
+  // Friendly cold-start notice if signing dispatch or OCSP takes > 5 seconds
   useEffect(() => {
     if (!signing && !ocspLoading) {
       setSlowEngineHint(false);
@@ -301,16 +275,45 @@ export function SignerView() {
     }
     prevJobStatusRef.current = next;
   }, [signingJobs, showToast]);
-  const freeLoopbackUrl = `${edgeOrigin}/free/loopback.yaml`;
-  const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
 
-  const copyTextWithToast = (text: string, successMsg: string) => {
-    haptics.impact('light');
-    navigator.clipboard
-      .writeText(text)
-      .then(() => showToast('success', successMsg))
-      .catch(() => showToast('info', text));
+  const loadFreeCatalog = (url: string) => {
+    setFreeCatalogLoading(true);
+    callServerless('fetchRepoApps', { repoUrl: url })
+      .then((res) => setFreeCatalogApps(res.apps || []))
+      .catch(() => {})
+      .finally(() => setFreeCatalogLoading(false));
   };
+
+  useEffect(() => {
+    if (signerTab === 'free' && freeCatalogApps.length === 0 && !freeCatalogLoading) {
+      loadFreeCatalog(a7shopRepoUrl);
+    }
+  }, [signerTab, a7shopRepoUrl]);
+
+  // Auto-load A7SHOP Official repo when entering State B Repos view so it is never empty
+  useEffect(() => {
+    if (
+      signerTab === 'cloud' &&
+      hasReadyCert &&
+      ipaMode === 'repos' &&
+      repoApps.length === 0 &&
+      !loadingRepo &&
+      a7shopRepoUrl.startsWith('https://')
+    ) {
+      void handleFetchRepo(a7shopRepoUrl, true);
+    }
+  }, [signerTab, hasReadyCert, ipaMode, a7shopRepoUrl]);
+
+  const filteredFreeApps = useMemo(() => {
+    const q = freeSearch.trim().toLowerCase();
+    if (!q) return freeCatalogApps;
+    return freeCatalogApps.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.bundleId.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q)
+    );
+  }, [freeCatalogApps, freeSearch]);
 
   const filteredRepoApps = useMemo(() => {
     const q = repoSearch.trim().toLowerCase();
@@ -323,35 +326,73 @@ export function SignerView() {
     );
   }, [repoApps, repoSearch]);
 
+  const activeVaultCert = useMemo(
+    () => vaultCerts.find((c) => c.id === selectedVaultCertId) ?? vaultCerts[0] ?? null,
+    [vaultCerts, selectedVaultCertId]
+  );
+
+  const activeCertDisplayName = activeVaultCert
+    ? activeVaultCert.label
+    : user?.activeCertTier === 'vip'
+      ? 'A7SHOP VIP Cert'
+      : 'A7SHOP Official Cert';
+
+  const copyTextWithToast = (text: string, successMsg: string) => {
+    haptics.impact('light');
+    navigator.clipboard
+      .writeText(text)
+      .then(() => showToast('success', successMsg))
+      .catch(() => showToast('info', text));
+  };
+
+  const handleOpenA7StoreApp = (appName?: string) => {
+    haptics.impact('medium');
+    if (!a7StoreReady) {
+      setSelectedFreeAppName(appName || null);
+      setShowA7SetupSheet(true);
+      return;
+    }
+    showToast(
+      'success',
+      appName
+        ? `Opening A7Store! Tap "${appName}" on Featured (already pre-loaded).`
+        : 'Opening A7Store in a-Shell mini! Type "a7store" or tap your Home Screen Shortcut.'
+    );
+    openExternalSafariLink('ashellmini://');
+  };
+
   const handleGoToCertStore = () => {
     haptics.impact('light');
+    clearToast();
     setSelectedCategory('ios_cert');
     setActiveTab('store');
   };
 
-  const handleFetchRepo = async (explicitUrl?: string) => {
+  const handleFetchRepo = async (explicitUrl?: string, silent = false) => {
     const clean = (explicitUrl ?? repoUrlInput).trim();
     if (!clean.startsWith('https://')) {
-      showToast('error', 'Enter a valid HTTPS AltStore or Feather repository URL.');
+      if (!silent) showToast('error', 'Enter a valid HTTPS AltStore or Feather repository URL.');
       return;
     }
     if (loadingRepo) return;
 
-    haptics.impact('light');
+    if (!silent) haptics.impact('light');
     setRepoUrlInput(clean);
     setLoadingRepo(true);
     try {
       const res = await callServerless('fetchRepoApps', { repoUrl: clean });
       setRepoName(res.repoName);
       setRepoApps(res.apps);
-      if (res.apps.length === 0) {
+      if (!silent && res.apps.length === 0) {
         showToast('info', 'No downloadable .ipa apps found in this repository.');
       }
     } catch (err) {
-      showToast(
-        'error',
-        err instanceof ServerlessEndpointError ? err.message : 'Failed to load repository.'
-      );
+      if (!silent) {
+        showToast(
+          'error',
+          err instanceof ServerlessEndpointError ? err.message : 'Failed to load repository.'
+        );
+      }
     } finally {
       setLoadingRepo(false);
     }
@@ -366,7 +407,7 @@ export function SignerView() {
       haptics.notify('warning');
       showToast(
         'error',
-        'File exceeds current 200 MB Cloud OTA limit. Choose a smaller .ipa or use Free (No PC) mode.'
+        'File exceeds current 200 MB Cloud OTA limit. Choose a smaller .ipa or use Free (No PC).'
       );
       return;
     }
@@ -398,11 +439,81 @@ export function SignerView() {
     if (file) void handleSelectIpaFile(file);
   };
 
+  // Dedicated Step 1: Verify & Save `.p12` + `.mobileprovision` into Personal Vault -> enters State B
+  const handleSaveAndActivateCert = async () => {
+    if (savingCert) return;
+    if (!p12File || !provFile) {
+      showToast('error', 'Select both your .p12 and .mobileprovision files first.');
+      return;
+    }
+
+    haptics.impact('medium');
+    setSavingCert(true);
+    try {
+      const label = vaultLabel.trim() || p12File.name.replace(/\.p12$/i, '');
+      const saved = await callServerless('saveUserCertificate', {
+        label,
+        p12Password,
+        isDefault: true,
+      });
+
+      await Promise.all([
+        uploadFileToPresignedUrl(saved.uploadUrls.p12UploadUrl, p12File, {
+          contentType: 'application/x-pkcs12',
+        }),
+        uploadFileToPresignedUrl(saved.uploadUrls.mobileprovisionUploadUrl, provFile, {
+          contentType: 'application/octet-stream',
+        }),
+      ]);
+
+      await refreshVaultCerts();
+      setSelectedVaultCertId(saved.certificate.id);
+      setP12File(null);
+      setProvFile(null);
+      setP12Password('');
+      setVaultLabel('');
+      setShowCertModal(false);
+      haptics.notify('success');
+      showToast('success', `"${label}" activated! You're ready to sign and install apps.`);
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof ServerlessEndpointError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : 'Could not save certificate.'
+      );
+    } finally {
+      setSavingCert(false);
+    }
+  };
+
+  const handleDeleteVaultCert = async (certId: number) => {
+    haptics.impact('light');
+    try {
+      await callServerless('deleteUserCertificate', { certId });
+      await refreshVaultCerts();
+      showToast('info', 'Certificate removed from your account.');
+    } catch (err) {
+      showToast(
+        'error',
+        err instanceof ServerlessEndpointError ? err.message : 'Could not remove certificate.'
+      );
+    }
+  };
+
+  // State B Signing Flow (guaranteed to have an active cert)
   const executeSigningFlow = async (overrideRemote?: {
     url: string;
     appName?: string;
     bundleId?: string;
   }) => {
+    if (!hasReadyCert) {
+      setShowCertModal(true);
+      return;
+    }
+
     const isRemote = Boolean(overrideRemote) || ipaMode === 'url';
     const remoteUrl = overrideRemote?.url || directIpaUrl.trim();
 
@@ -415,60 +526,22 @@ export function SignerView() {
       return;
     }
 
-    const signingWithByoc = useOwnByoc || !hasReadyCert;
-    if (signingWithByoc && (!p12File || !provFile)) {
-      if (!hasReadyCert) {
-        showToast(
-          'info',
-          'You need an iOS signing certificate first. Get a 1-Year Certificate or upload your own .p12.'
-        );
-      } else {
-        showToast('error', 'Select both .p12 and .mobileprovision files to sign.');
-      }
-      return;
-    }
-
     haptics.impact('medium');
     setSigning(true);
     setUploadPct(null);
     try {
-      let resolvedCertSource: CertSource;
-      let resolvedVaultCertId: number | undefined;
-
-      if (signingWithByoc && saveToVault && p12File && provFile) {
-        const saved = await callServerless('saveUserCertificate', {
-          label: vaultLabel.trim() || p12File.name.replace(/\.p12$/i, ''),
-          p12Password,
-          isDefault: true,
-        });
-        await Promise.all([
-          uploadFileToPresignedUrl(saved.uploadUrls.p12UploadUrl, p12File, {
-            contentType: 'application/x-pkcs12',
-          }),
-          uploadFileToPresignedUrl(saved.uploadUrls.mobileprovisionUploadUrl, provFile, {
-            contentType: 'application/octet-stream',
-          }),
-        ]);
-        await refreshVaultCerts();
-        resolvedCertSource = 'vault';
-        resolvedVaultCertId = saved.certificate.id;
-        setUseOwnByoc(false);
-        setShowCertSwitcher(false);
-      } else if (signingWithByoc) {
-        resolvedCertSource = 'byoc';
-      } else if (activeVaultCert) {
-        resolvedCertSource = 'vault';
-        resolvedVaultCertId = activeVaultCert.id;
-      } else {
-        resolvedCertSource = user?.activeCertTier === 'vip' ? 'managed_vip' : 'managed_basic';
-      }
+      const resolvedCertSource: CertSource = activeVaultCert
+        ? 'vault'
+        : user?.activeCertTier === 'vip'
+          ? 'managed_vip'
+          : 'managed_basic';
 
       const res = await callServerless('createSigningJob', {
         ...(isRemote
           ? { sourceIpaUrl: remoteUrl }
           : { filename: ipaFile!.name, fileSizeBytes: ipaFile!.size }),
         certSource: resolvedCertSource,
-        vaultCertId: resolvedVaultCertId,
+        vaultCertId: activeVaultCert?.id,
         customAppName: overrideRemote?.appName || customAppName.trim() || undefined,
         customBundleId: overrideRemote?.bundleId || customBundleId.trim() || undefined,
         tweakFilenames: tweakFiles.map((f) => f.name),
@@ -482,20 +555,6 @@ export function SignerView() {
           onProgress: (pct) => setUploadPct(pct),
         });
       }
-      if (resolvedCertSource === 'byoc' && p12File && provFile) {
-        await Promise.all([
-          res.uploadUrls.p12UploadUrl
-            ? uploadFileToPresignedUrl(res.uploadUrls.p12UploadUrl, p12File, {
-                contentType: 'application/x-pkcs12',
-              })
-            : Promise.resolve(),
-          res.uploadUrls.mobileprovisionUploadUrl
-            ? uploadFileToPresignedUrl(res.uploadUrls.mobileprovisionUploadUrl, provFile, {
-                contentType: 'application/octet-stream',
-              })
-            : Promise.resolve(),
-        ]);
-      }
       if (customIconFile && res.uploadUrls.iconUploadUrl) {
         await uploadFileToPresignedUrl(res.uploadUrls.iconUploadUrl, customIconFile, {
           contentType: customIconFile.type || 'image/png',
@@ -505,7 +564,6 @@ export function SignerView() {
       try {
         const triggered = await callServerless('triggerSigningJob', {
           jobUuid: res.job.jobUuid,
-          p12Password: resolvedCertSource === 'byoc' ? p12Password : undefined,
         });
         await refreshSigningJobs();
         if (triggered.async || triggered.job.status === 'signing') {
@@ -525,7 +583,7 @@ export function SignerView() {
           'error',
           triggerErr instanceof ServerlessEndpointError
             ? triggerErr.message
-            : 'Build queued — make sure signingEngineUrl is linked in KV.'
+            : 'Signing engine unavailable — please retry shortly.'
         );
       }
 
@@ -536,7 +594,6 @@ export function SignerView() {
       setCustomBundleId('');
       setTweakFiles([]);
       setCustomIconFile(null);
-      setP12Password('');
     } catch (err) {
       showToast(
         'error',
@@ -552,20 +609,6 @@ export function SignerView() {
     }
   };
 
-  const handleDeleteVaultCert = async (certId: number) => {
-    haptics.impact('light');
-    try {
-      await callServerless('deleteUserCertificate', { certId });
-      await refreshVaultCerts();
-      showToast('info', 'Certificate removed from your account.');
-    } catch (err) {
-      showToast(
-        'error',
-        err instanceof ServerlessEndpointError ? err.message : 'Could not remove certificate.'
-      );
-    }
-  };
-
   const handleRunOcspCheck = async () => {
     if (ocspLoading) return;
     if (ocspSource === 'file' && !ocspP12File) {
@@ -573,7 +616,7 @@ export function SignerView() {
       return;
     }
     if (ocspSource === 'vault' && vaultCerts.length === 0) {
-      showToast('error', 'No saved certificate yet. Switch to .p12 File.');
+      showToast('error', 'No saved certificate yet. Switch to Upload .p12 File.');
       return;
     }
 
@@ -606,11 +649,9 @@ export function SignerView() {
     }
   };
 
-  const canShowCloudWorkspace = hasReadyCert || useOwnByoc;
-
   return (
-    <div className="space-y-4">
-      {/* Top 2-Mode Apple Segmented Control: Separate Cloud OTA vs Free (No PC) */}
+    <div className="space-y-4 pb-28">
+      {/* Top 2-Mode Apple Segmented Control: Cloud OTA (1-Year) vs Free (No PC) */}
       <div
         className="grid grid-cols-2 gap-1.5 rounded-[20px] p-1.5"
         style={{
@@ -620,10 +661,7 @@ export function SignerView() {
       >
         <button
           type="button"
-          onClick={() => {
-            haptics.selection();
-            setSignerTab('cloud');
-          }}
+          onClick={() => switchSignerTab('cloud')}
           className="rounded-[15px] py-2.5 px-3 flex items-center justify-center gap-1.5 text-[12.5px] font-bold transition-all"
           style={{
             background: signerTab === 'cloud' ? 'var(--lg-seg-active)' : 'transparent',
@@ -637,10 +675,7 @@ export function SignerView() {
 
         <button
           type="button"
-          onClick={() => {
-            haptics.selection();
-            setSignerTab('free');
-          }}
+          onClick={() => switchSignerTab('free')}
           className="rounded-[15px] py-2.5 px-3 flex items-center justify-center gap-1.5 text-[12.5px] font-bold transition-all"
           style={{
             background: signerTab === 'free' ? 'var(--lg-seg-active)' : 'transparent',
@@ -657,7 +692,667 @@ export function SignerView() {
       </div>
 
       {/* ====================================================================
-          TAB 2: FREE (NO PC) — APP-FIRST INTERACTIVE CATALOG + A7STORE ENGINE
+          TAB 1: CLOUD OTA (1-YEAR) — STRICT SINGLE-FOCUS STATES (A OR B)
+         ==================================================================== */}
+      {signerTab === 'cloud' && (
+        <>
+          {/* STATE A: NO ACTIVE CERTIFICATE — ONE CLEAN CARD ONLY (ZERO DEAD-ENDS) */}
+          {!hasReadyCert ? (
+            <div className="space-y-3">
+              {/* Subtle Top Utility Header (`OCSP Check` only) */}
+              <div className="flex items-center justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.selection();
+                    setShowOcspModal(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[11.5px] font-semibold"
+                  style={{
+                    background: 'var(--lg-btn-sec-bg)',
+                    border: '1px solid var(--lg-btn-sec-border)',
+                    color: 'var(--lg-btn-sec-text)',
+                  }}
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                  <span>OCSP Check</span>
+                </button>
+              </div>
+
+              <LiquidGlassCard elevated className="p-6 text-center space-y-5">
+                <div className="mx-auto h-14 w-14 rounded-[20px] bg-gradient-to-br from-sky-500 to-blue-600 flex items-center justify-center shadow-[0_12px_28px_-8px_rgba(2,132,199,0.55)]">
+                  <ShieldCheck className="h-7 w-7 text-white" />
+                </div>
+
+                <div className="space-y-1.5">
+                  <h2 className="text-[19px] font-bold tracking-tight">1-Year Cloud Signing</h2>
+                  <p
+                    className="text-[13px] leading-relaxed max-w-[290px] mx-auto"
+                    style={{ color: 'var(--lg-text-secondary)' }}
+                  >
+                    Install any IPA directly in Telegram — no VPN, no 7-day refresh.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5 pt-1">
+                  <motion.button
+                    type="button"
+                    whileTap={{ scale: 0.97 }}
+                    transition={LIQUID_SPRING}
+                    onClick={handleGoToCertStore}
+                    className="w-full rounded-full py-3.5 px-4 flex items-center justify-center gap-2 text-[14px] font-semibold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-[0_10px_26px_-8px_rgba(2,132,199,0.6)]"
+                  >
+                    <Store className="h-4 w-4" />
+                    <span>Get 1-Year Certificate</span>
+                  </motion.button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.selection();
+                      setShowCertModal(true);
+                    }}
+                    className="w-full rounded-full py-2.5 px-4 flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    <FileKey2 className="h-4 w-4 text-sky-600 shrink-0" />
+                    <span>Use My Own .p12 Certificate</span>
+                  </button>
+                </div>
+              </LiquidGlassCard>
+            </div>
+          ) : (
+            /* STATE B: ACTIVE CERTIFICATE READY — COMPACT STATUS + SINGLE SIGNER CARD */
+            <div className="space-y-4">
+              {/* Compact Green Ready Bar + Manage & OCSP Utility Pills */}
+              <div className="flex items-center justify-between gap-2">
+                <div
+                  className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 min-w-0"
+                  style={{
+                    background: 'var(--lg-success-bg)',
+                    border: '1px solid var(--lg-success-border)',
+                    color: 'var(--lg-success-text)',
+                  }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  <span className="text-[11.5px] font-bold truncate">
+                    Ready • {activeCertDisplayName}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.selection();
+                      setShowCertModal(true);
+                    }}
+                    className="rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    Switch / Manage
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="OCSP Check"
+                    onClick={() => {
+                      haptics.selection();
+                      setShowOcspModal(true);
+                    }}
+                    className="inline-flex items-center gap-1 rounded-full px-2.5 py-1.5 text-[11px] font-semibold"
+                    style={{
+                      background: 'var(--lg-btn-sec-bg)',
+                      border: '1px solid var(--lg-btn-sec-border)',
+                      color: 'var(--lg-btn-sec-text)',
+                    }}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-sky-600" />
+                    <span>OCSP</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Main Single Focused Card: Install iOS App */}
+              <LiquidGlassCard elevated className="p-4 space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-[17px] font-bold tracking-tight">Install iOS App</h2>
+                    <p className="text-[12px]" style={{ color: 'var(--lg-text-secondary)' }}>
+                      Fast OTA • Up to 200 MB
+                    </p>
+                  </div>
+                  <span
+                    className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold shrink-0"
+                    style={{
+                      background: 'var(--lg-success-bg)',
+                      border: '1px solid var(--lg-success-border)',
+                      color: 'var(--lg-success-text)',
+                    }}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    Cloud Engine
+                  </span>
+                </div>
+
+                {/* 3-Tab IPA Source Switcher (`Repos` default | `Upload` | `URL`) */}
+                <div
+                  className="grid grid-cols-3 gap-1 rounded-full p-1"
+                  style={{
+                    background: 'var(--lg-input-bg)',
+                    border: '1px solid var(--lg-border)',
+                  }}
+                >
+                  {(
+                    [
+                      { id: 'repos', label: 'Repos', icon: AppWindow },
+                      { id: 'file', label: 'Upload', icon: UploadCloud },
+                      { id: 'url', label: 'URL', icon: Globe },
+                    ] as const
+                  ).map((tab) => {
+                    const Icon = tab.icon;
+                    const active = ipaMode === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          haptics.selection();
+                          setIpaMode(tab.id);
+                        }}
+                        className="rounded-full py-1.5 text-[11.5px] font-semibold flex items-center justify-center gap-1 transition-all"
+                        style={{
+                          background: active ? 'var(--lg-pill-active)' : 'transparent',
+                          color: active ? 'var(--lg-text-primary)' : 'var(--lg-text-muted)',
+                        }}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                        <span>{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {ipaMode === 'repos' && (
+                  <div className="space-y-3">
+                    {curatedRepos.length > 0 && (
+                      <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                        {curatedRepos.map((repo) => (
+                          <button
+                            key={repo.url}
+                            type="button"
+                            onClick={() => void handleFetchRepo(repo.url)}
+                            className="shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-semibold transition-transform active:scale-95"
+                            style={{
+                              background:
+                                repoUrlInput === repo.url
+                                  ? 'var(--lg-pill-active)'
+                                  : 'var(--lg-surface-subtle)',
+                              border: '1px solid var(--lg-border)',
+                            }}
+                          >
+                            {repo.name}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="url"
+                        value={repoUrlInput}
+                        onChange={(e) => setRepoUrlInput(e.target.value)}
+                        placeholder="Paste AltStore / Feather repo URL..."
+                        className="liquid-input flex-1 rounded-full px-3.5 py-2 text-[12px]"
+                      />
+                      <motion.button
+                        type="button"
+                        whileTap={{ scale: 0.95 }}
+                        transition={LIQUID_SPRING}
+                        disabled={loadingRepo}
+                        onClick={() => void handleFetchRepo()}
+                        className="rounded-full px-4 py-2 text-[12px] font-semibold shrink-0"
+                        style={{
+                          background: 'var(--lg-pill-active)',
+                          border: '1px solid var(--lg-border-strong)',
+                        }}
+                      >
+                        {loadingRepo ? 'Loading...' : 'Load'}
+                      </motion.button>
+                    </div>
+
+                    {loadingRepo && repoApps.length === 0 ? (
+                      <div className="py-6 flex flex-col items-center gap-2">
+                        <Sparkles className="h-5 w-5 text-sky-500 animate-spin" />
+                        <p className="text-[12px]" style={{ color: 'var(--lg-text-secondary)' }}>
+                          Loading repository apps...
+                        </p>
+                      </div>
+                    ) : (
+                      repoApps.length > 0 && (
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[12px] font-semibold truncate">{repoName}</span>
+                            <div className="relative w-36">
+                              <Search
+                                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
+                                style={{ color: 'var(--lg-text-muted)' }}
+                              />
+                              <input
+                                type="search"
+                                value={repoSearch}
+                                onChange={(e) => setRepoSearch(e.target.value)}
+                                placeholder="Filter..."
+                                className="liquid-input w-full rounded-full py-1 pl-7 pr-2.5 text-[11.5px]"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5">
+                            {filteredRepoApps.map((app) => (
+                              <div
+                                key={`${app.bundleId}-${app.downloadUrl}`}
+                                className="rounded-[16px] p-2.5 flex items-center justify-between gap-2.5"
+                                style={{
+                                  background: 'var(--lg-surface-subtle)',
+                                  border: '1px solid var(--lg-border)',
+                                }}
+                              >
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  {app.iconUrl ? (
+                                    <img
+                                      src={app.iconUrl}
+                                      alt=""
+                                      loading="lazy"
+                                      className="h-9 w-9 rounded-[10px] object-cover shrink-0 bg-slate-800"
+                                    />
+                                  ) : (
+                                    <div className="h-9 w-9 rounded-[10px] bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+                                      <AppWindow className="h-4 w-4 text-sky-500" />
+                                    </div>
+                                  )}
+                                  <div className="min-w-0">
+                                    <p className="text-[12.5px] font-semibold truncate">
+                                      {app.name}
+                                    </p>
+                                    <p
+                                      className="text-[10.5px] truncate"
+                                      style={{ color: 'var(--lg-text-secondary)' }}
+                                    >
+                                      v{app.version} • {formatBytes(app.sizeBytes)}
+                                    </p>
+                                  </div>
+                                </div>
+
+                                <motion.button
+                                  type="button"
+                                  whileTap={{ scale: 0.94 }}
+                                  transition={LIQUID_SPRING}
+                                  disabled={signing}
+                                  onClick={() =>
+                                    void executeSigningFlow({
+                                      url: app.downloadUrl,
+                                      appName: app.name,
+                                      bundleId: app.bundleId || undefined,
+                                    })
+                                  }
+                                  className="shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold text-white bg-sky-600 disabled:opacity-45"
+                                >
+                                  Sign &amp; Install
+                                </motion.button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {signing && slowEngineHint && (
+                      <p
+                        className="text-center text-[11.5px] font-medium"
+                        style={{ color: 'var(--lg-text-secondary)' }}
+                      >
+                        Waking cloud engine (~20–30s on first run)...
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {ipaMode === 'file' && (
+                  <div className="space-y-2.5">
+                    <div
+                      role="button"
+                      tabIndex={0}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setIsDragging(true);
+                      }}
+                      onDragLeave={() => setIsDragging(false)}
+                      onDrop={handleDropIpa}
+                      onClick={() => ipaInputRef.current?.click()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') ipaInputRef.current?.click();
+                      }}
+                      className="rounded-[20px] p-5 text-center cursor-pointer transition-colors"
+                      style={{
+                        background: isDragging ? 'rgba(56, 189, 248, 0.14)' : 'var(--lg-input-bg)',
+                        border: `1.5px dashed ${isDragging || ipaFile ? 'var(--lg-accent-solid)' : 'var(--lg-border-strong)'}`,
+                      }}
+                    >
+                      <input
+                        ref={ipaInputRef}
+                        type="file"
+                        accept=".ipa,application/octet-stream"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleSelectIpaFile(f);
+                        }}
+                      />
+                      {ipaFile ? (
+                        <div className="flex items-center justify-center gap-3 text-left">
+                          <div className="h-10 w-10 rounded-[14px] bg-sky-500/15 border border-sky-400/35 flex items-center justify-center shrink-0">
+                            <FileArchive className="h-5 w-5 text-sky-500" />
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[13.5px] font-semibold truncate">{ipaFile.name}</p>
+                            <p className="text-[11.5px]" style={{ color: 'var(--lg-text-secondary)' }}>
+                              {formatBytes(ipaFile.size)} •{' '}
+                              {inspectingIpa ? 'Reading app info...' : 'Tap to change'}
+                            </p>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex flex-col items-center gap-1.5">
+                          <UploadCloud className="h-7 w-7 text-sky-500" />
+                          <p className="text-[13.5px] font-medium">Choose .IPA file to install</p>
+                          <p className="text-[11.5px]" style={{ color: 'var(--lg-text-muted)' }}>
+                            Instant local check • Up to 200 MB
+                          </p>
+                        </div>
+                      )}
+                    </div>
+
+                    {ipaInfo &&
+                      (ipaInfo.displayName || ipaInfo.bundleId || ipaInfo.isEncryptedFairPlay) && (
+                        <div
+                          className="rounded-[18px] p-3 space-y-1 text-[12px]"
+                          style={{
+                            background: 'var(--lg-surface-subtle)',
+                            border: '1px solid var(--lg-border)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold truncate">
+                              {ipaInfo.displayName || 'Detected iOS App'}
+                            </span>
+                            {ipaInfo.version && (
+                              <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-sky-500/15 text-sky-500 shrink-0">
+                                v{ipaInfo.version}
+                              </span>
+                            )}
+                          </div>
+                          {ipaInfo.bundleId && (
+                            <p
+                              className="font-mono text-[11px] truncate"
+                              style={{ color: 'var(--lg-text-secondary)' }}
+                            >
+                              {ipaInfo.bundleId}
+                              {ipaInfo.minOsVersion ? ` • iOS ${ipaInfo.minOsVersion}+` : ''}
+                            </p>
+                          )}
+                          {ipaInfo.isEncryptedFairPlay && (
+                            <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-amber-500 pt-1">
+                              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                              <span>FairPlay encrypted IPA detected (decrypted IPA required)</span>
+                            </p>
+                          )}
+                        </div>
+                      )}
+                  </div>
+                )}
+
+                {ipaMode === 'url' && (
+                  <div className="space-y-1.5">
+                    <input
+                      type="url"
+                      value={directIpaUrl}
+                      onChange={(e) => setDirectIpaUrl(e.target.value)}
+                      placeholder="https://example.com/App.ipa"
+                      className="liquid-input w-full rounded-[16px] px-3.5 py-3 text-[13px]"
+                    />
+                    <p className="text-[11px] px-1" style={{ color: 'var(--lg-text-muted)' }}>
+                      Zero-Upload Cloud Sign: downloaded directly on our server.
+                    </p>
+                  </div>
+                )}
+
+                {/* Collapsible Advanced Customization + Single Sign & Install CTA */}
+                {ipaMode !== 'repos' && (
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.selection();
+                        setShowAdvanced((v) => !v);
+                      }}
+                      className="w-full rounded-[14px] px-3.5 py-2.5 flex items-center justify-between text-[12px] font-semibold"
+                      style={{
+                        background: 'var(--lg-surface-subtle)',
+                        border: '1px solid var(--lg-border)',
+                        color: 'var(--lg-text-secondary)',
+                      }}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <SlidersHorizontal className="h-3.5 w-3.5 text-sky-500" />
+                        Advanced Customization (Optional)
+                      </span>
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`}
+                      />
+                    </button>
+
+                    <AnimatePresence initial={false}>
+                      {showAdvanced && (
+                        <motion.div
+                          initial={{ opacity: 0, height: 0 }}
+                          animate={{ opacity: 1, height: 'auto' }}
+                          exit={{ opacity: 0, height: 0 }}
+                          transition={{ duration: 0.2 }}
+                          className="overflow-hidden space-y-2.5"
+                        >
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <input
+                              type="text"
+                              value={customAppName}
+                              onChange={(e) => setCustomAppName(e.target.value)}
+                              placeholder="App Display Name"
+                              className="liquid-input rounded-[14px] px-3.5 py-2.5 text-[12.5px]"
+                            />
+                            <input
+                              type="text"
+                              value={customBundleId}
+                              onChange={(e) => setCustomBundleId(e.target.value)}
+                              placeholder="Bundle ID (clone)"
+                              className="liquid-input rounded-[14px] px-3.5 py-2.5 text-[12.5px]"
+                            />
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => tweakInputRef.current?.click()}
+                              className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
+                            >
+                              <Layers className="h-4 w-4 text-indigo-500 shrink-0" />
+                              <span className="truncate">
+                                {tweakFiles.length > 0
+                                  ? `${tweakFiles.length} tweak(s)`
+                                  : 'Inject .dylib / .deb'}
+                              </span>
+                            </button>
+                            <input
+                              ref={tweakInputRef}
+                              type="file"
+                              multiple
+                              accept=".dylib,.deb"
+                              className="hidden"
+                              onChange={(e) => setTweakFiles(Array.from(e.target.files ?? []))}
+                            />
+
+                            <button
+                              type="button"
+                              onClick={() => iconInputRef.current?.click()}
+                              className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
+                            >
+                              <ImagePlus className="h-4 w-4 text-cyan-500 shrink-0" />
+                              <span className="truncate">
+                                {customIconFile ? customIconFile.name : 'Custom App Icon'}
+                              </span>
+                            </button>
+                            <input
+                              ref={iconInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg"
+                              className="hidden"
+                              onChange={(e) => setCustomIconFile(e.target.files?.[0] ?? null)}
+                            />
+                          </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.97 }}
+                      transition={LIQUID_SPRING}
+                      disabled={signing}
+                      onClick={() => void executeSigningFlow()}
+                      className="w-full rounded-full py-3.5 px-4 flex items-center justify-center gap-2 text-[14px] font-semibold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-[0_10px_28px_-8px_rgba(2,132,199,0.65)] disabled:opacity-50"
+                    >
+                      {signing ? (
+                        <>
+                          <Sparkles className="h-4 w-4 animate-spin" />
+                          <span>
+                            {uploadPct !== null && uploadPct < 100
+                              ? `Uploading IPA (${uploadPct}%)...`
+                              : 'Signing App...'}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <Cpu className="h-4 w-4" />
+                          <span>Sign &amp; Install</span>
+                        </>
+                      )}
+                    </motion.button>
+
+                    {signing && slowEngineHint && (
+                      <p
+                        className="text-center text-[11.5px] font-medium"
+                        style={{ color: 'var(--lg-text-secondary)' }}
+                      >
+                        Waking cloud engine (~20–30s on first run)...
+                      </p>
+                    )}
+                  </div>
+                )}
+              </LiquidGlassCard>
+
+              {/* Recent OTA Builds — ONLY rendered when user actually has builds */}
+              {signingJobs.length > 0 && (
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between px-1">
+                    <h3 className="text-[13.5px] font-semibold">Recent OTA Builds</h3>
+                    <span className="text-[11px]" style={{ color: 'var(--lg-text-muted)' }}>
+                      Expires after 24h
+                    </span>
+                  </div>
+
+                  {signingJobs.map((job) => (
+                    <LiquidGlassCard key={job.jobUuid} className="p-3.5">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-[13.5px] font-semibold truncate">
+                            {job.customAppName || job.originalFilename}
+                          </p>
+                          <p
+                            className="text-[11px] truncate"
+                            style={{ color: 'var(--lg-text-secondary)' }}
+                          >
+                            {job.customBundleId || job.originalFilename} •{' '}
+                            {formatBytes(job.fileSizeBytes)}
+                          </p>
+                        </div>
+
+                        {job.status === 'ready' && job.otaInstallUrl ? (
+                          <motion.button
+                            type="button"
+                            whileTap={{ scale: 0.95 }}
+                            transition={LIQUID_SPRING}
+                            onClick={() => {
+                              haptics.impact('medium');
+                              openExternalSafariLink(job.otaInstallUrl!);
+                            }}
+                            className="shrink-0 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-white bg-emerald-600"
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                            <span>Install OTA</span>
+                          </motion.button>
+                        ) : job.status === 'signing' || job.status === 'queued' ? (
+                          <span
+                            className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
+                            style={{
+                              background: 'var(--lg-btn-sec-bg)',
+                              border: '1px solid var(--lg-btn-sec-border)',
+                              color: 'var(--lg-accent)',
+                            }}
+                          >
+                            <Sparkles className="h-3 w-3 animate-spin" />
+                            <span>Signing...</span>
+                          </span>
+                        ) : (
+                          <span
+                            className="shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
+                            style={{
+                              background:
+                                job.status === 'failed'
+                                  ? 'rgba(244, 63, 94, 0.14)'
+                                  : 'var(--lg-btn-sec-bg)',
+                              border:
+                                job.status === 'failed'
+                                  ? '1px solid rgba(244, 63, 94, 0.35)'
+                                  : '1px solid var(--lg-btn-sec-border)',
+                              color: job.status === 'failed' ? '#e11d48' : 'var(--lg-accent)',
+                            }}
+                          >
+                            {job.status}
+                          </span>
+                        )}
+                      </div>
+                      {job.status === 'failed' && job.errorMessage && (
+                        <p className="mt-2 text-[11.5px] text-rose-500 leading-snug break-words">
+                          {job.errorMessage}
+                        </p>
+                      )}
+                    </LiquidGlassCard>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </>
+      )}
+
+      {/* ====================================================================
+          TAB 2: FREE (NO PC) — ULTRA-CLEAN APP-FIRST CATALOG
          ==================================================================== */}
       {signerTab === 'free' && (
         <div className="space-y-3.5">
@@ -772,7 +1467,6 @@ export function SignerView() {
               </button>
             </div>
 
-            {/* Catalog Search */}
             <div className="relative">
               <Search
                 className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4"
@@ -787,7 +1481,6 @@ export function SignerView() {
               />
             </div>
 
-            {/* Live App Cards */}
             {freeCatalogLoading && freeCatalogApps.length === 0 ? (
               <div className="py-8 flex flex-col items-center gap-2">
                 <Sparkles className="h-5 w-5 text-sky-600 animate-spin" />
@@ -870,7 +1563,6 @@ export function SignerView() {
               </div>
             )}
 
-            {/* Local IPA Hint */}
             <div
               className="rounded-[14px] px-3 py-2.5 flex items-center justify-between gap-2 text-[11.5px]"
               style={{
@@ -892,31 +1584,449 @@ export function SignerView() {
               </button>
             </div>
           </LiquidGlassCard>
-
-          {/* Subtle Upgrade Banner */}
-          <LiquidGlassCard className="p-3.5 flex items-center justify-between gap-3">
-            <div className="min-w-0">
-              <p className="text-[12.5px] font-bold">Want 1-tap installs with zero VPN?</p>
-              <p className="text-[11.5px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                Upgrade to 1-Year Cloud OTA Cert or earn one free via invites.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                haptics.selection();
-                setSignerTab('cloud');
-              }}
-              className="shrink-0 rounded-full px-3.5 py-2 text-[11.5px] font-bold text-white bg-sky-600"
-            >
-              1-Year OTA
-            </button>
-          </LiquidGlassCard>
         </div>
       )}
 
       {/* ====================================================================
-          POPUP QUICK-SETUP SHEET FOR A7STORE ENGINE (ON-DEMAND ONLY)
+          BOTTOM SHEET 1: CERTIFICATE MANAGER & `.p12` ACTIVATION MODAL
+         ==================================================================== */}
+      <AnimatePresence>
+        {showCertModal && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setShowCertModal(false)}
+              className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm"
+            />
+
+            <motion.div
+              initial={{ y: '100%', opacity: 0.85 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: '100%', opacity: 0.85 }}
+              transition={LIQUID_SPRING}
+              className="liquid-glass-elevated relative z-10 w-full max-w-[430px] rounded-t-[32px] px-5 pt-3 max-h-[88vh] overflow-y-auto space-y-4"
+              style={{ paddingBottom: 'calc(var(--safe-bottom) + 22px)' }}
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-slate-400/50" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[18px] font-bold tracking-tight">
+                    {vaultCerts.length > 0 ? 'Manage Certificates' : 'Activate .p12 Certificate'}
+                  </h2>
+                  <p className="text-[12px] mt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
+                    Encrypted with AES-256 in your Personal Vault for 1-tap cloud signing.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close certificate sheet"
+                  onClick={() => setShowCertModal(false)}
+                  className="h-8 w-8 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'var(--lg-btn-sec-bg)',
+                    border: '1px solid var(--lg-btn-sec-border)',
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Saved Vault Certificates Switcher */}
+              {vaultCerts.length > 0 && (
+                <div className="space-y-2">
+                  <p
+                    className="text-[11px] font-bold uppercase tracking-wider"
+                    style={{ color: 'var(--lg-text-muted)' }}
+                  >
+                    Saved Certificates
+                  </p>
+                  {vaultCerts.map((cert) => {
+                    const selected = activeVaultCert?.id === cert.id;
+                    return (
+                      <div
+                        key={cert.id}
+                        onClick={() => {
+                          haptics.selection();
+                          setSelectedVaultCertId(cert.id);
+                          setShowCertModal(false);
+                        }}
+                        className="rounded-[16px] p-3 flex items-center justify-between gap-2 cursor-pointer"
+                        style={{
+                          background: selected
+                            ? 'var(--lg-pill-active)'
+                            : 'var(--lg-surface-subtle)',
+                          border: `1px solid ${selected ? 'var(--lg-accent-solid)' : 'var(--lg-border-strong)'}`,
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <Lock className="h-3.5 w-3.5 text-sky-600 shrink-0" />
+                            <span className="text-[13px] font-semibold truncate">{cert.label}</span>
+                          </div>
+                          <p className="text-[11px]" style={{ color: 'var(--lg-text-secondary)' }}>
+                            Team {cert.teamId} • {cert.ocspStatus.toUpperCase()}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          aria-label="Delete certificate"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDeleteVaultCert(cert.id);
+                          }}
+                          className="h-8 w-8 rounded-full flex items-center justify-center text-rose-500 shrink-0"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Upload & Activate New .p12 Form */}
+              <div className="space-y-2.5">
+                {vaultCerts.length > 0 && (
+                  <p
+                    className="text-[11px] font-bold uppercase tracking-wider pt-1"
+                    style={{ color: 'var(--lg-text-muted)' }}
+                  >
+                    Add New .p12 Certificate
+                  </p>
+                )}
+
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => p12InputRef.current?.click()}
+                    className="liquid-input rounded-[16px] p-3 text-left flex items-center gap-2"
+                  >
+                    <FileKey2 className="h-4 w-4 text-sky-500 shrink-0" />
+                    <span className="text-[12px] truncate">
+                      {p12File ? p12File.name : 'Upload .p12'}
+                    </span>
+                  </button>
+                  <input
+                    ref={p12InputRef}
+                    type="file"
+                    accept=".p12"
+                    className="hidden"
+                    onChange={(e) => setP12File(e.target.files?.[0] ?? null)}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => provInputRef.current?.click()}
+                    className="liquid-input rounded-[16px] p-3 text-left flex items-center gap-2"
+                  >
+                    <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
+                    <span className="text-[12px] truncate">
+                      {provFile ? provFile.name : '.mobileprovision'}
+                    </span>
+                  </button>
+                  <input
+                    ref={provInputRef}
+                    type="file"
+                    accept=".mobileprovision"
+                    className="hidden"
+                    onChange={(e) => setProvFile(e.target.files?.[0] ?? null)}
+                  />
+                </div>
+
+                <input
+                  type="password"
+                  value={p12Password}
+                  onChange={(e) => setP12Password(e.target.value)}
+                  placeholder=".p12 password (leave blank if none)"
+                  className="liquid-input w-full rounded-[14px] px-3.5 py-2.5 text-[13px]"
+                />
+
+                <input
+                  type="text"
+                  value={vaultLabel}
+                  onChange={(e) => setVaultLabel(e.target.value)}
+                  placeholder="Optional nickname (e.g. My iPhone Cert)"
+                  className="liquid-input w-full rounded-[14px] px-3.5 py-2.5 text-[13px]"
+                />
+
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  transition={LIQUID_SPRING}
+                  disabled={savingCert || !p12File || !provFile}
+                  onClick={() => void handleSaveAndActivateCert()}
+                  className="w-full rounded-full py-3.5 px-4 flex items-center justify-center gap-2 text-[14px] font-semibold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-[0_10px_26px_-8px_rgba(2,132,199,0.6)] disabled:opacity-45"
+                >
+                  {savingCert ? (
+                    <>
+                      <Sparkles className="h-4 w-4 animate-spin" />
+                      <span>Saving &amp; Activating...</span>
+                    </>
+                  ) : (
+                    <>
+                      <CheckCircle2 className="h-4 w-4" />
+                      <span>Verify &amp; Save Certificate</span>
+                    </>
+                  )}
+                </motion.button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ====================================================================
+          BOTTOM SHEET 2: CERTIFICATE INSPECTOR (ON-DEMAND OCSP CHECK)
+         ==================================================================== */}
+      <AnimatePresence>
+        {showOcspModal && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.2 }}
+              onClick={() => setShowOcspModal(false)}
+              className="absolute inset-0 bg-slate-950/60 backdrop-blur-sm"
+            />
+
+            <motion.div
+              initial={{ y: '100%', opacity: 0.85 }}
+              animate={{ y: 0, opacity: 1 }}
+              exit={{ y: '100%', opacity: 0.85 }}
+              transition={LIQUID_SPRING}
+              className="liquid-glass-elevated relative z-10 w-full max-w-[430px] rounded-t-[32px] px-5 pt-3 max-h-[88vh] overflow-y-auto space-y-3.5"
+              style={{ paddingBottom: 'calc(var(--safe-bottom) + 22px)' }}
+            >
+              <div className="mx-auto h-1 w-10 rounded-full bg-slate-400/50" />
+
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[18px] font-bold tracking-tight">Certificate Inspector</h2>
+                  <p className="text-[12px] mt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
+                    Live Apple WWDR OCSP revoke check &amp; UDID verification.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close inspector sheet"
+                  onClick={() => setShowOcspModal(false)}
+                  className="h-8 w-8 rounded-full flex items-center justify-center shrink-0"
+                  style={{
+                    background: 'var(--lg-btn-sec-bg)',
+                    border: '1px solid var(--lg-btn-sec-border)',
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {vaultCerts.length > 0 && (
+                <div
+                  className="grid grid-cols-2 gap-1 rounded-full p-0.5 text-[11.5px] font-semibold"
+                  style={{
+                    background: 'var(--lg-input-bg)',
+                    border: '1px solid var(--lg-border)',
+                  }}
+                >
+                  {(['vault', 'file'] as const).map((src) => (
+                    <button
+                      key={src}
+                      type="button"
+                      onClick={() => setOcspSource(src)}
+                      className="rounded-full py-1.5"
+                      style={{
+                        background: ocspSource === src ? 'var(--lg-pill-active)' : 'transparent',
+                        color:
+                          ocspSource === src ? 'var(--lg-text-primary)' : 'var(--lg-text-muted)',
+                      }}
+                    >
+                      {src === 'vault' ? 'Saved Certificate' : 'Upload .p12 File'}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {ocspSource === 'file' || vaultCerts.length === 0 ? (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => ocspP12Ref.current?.click()}
+                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
+                    >
+                      <FileKey2 className="h-4 w-4 text-sky-500 shrink-0" />
+                      <span className="truncate">
+                        {ocspP12File ? ocspP12File.name : 'Upload .p12'}
+                      </span>
+                    </button>
+                    <input
+                      ref={ocspP12Ref}
+                      type="file"
+                      accept=".p12"
+                      className="hidden"
+                      onChange={(e) => setOcspP12File(e.target.files?.[0] ?? null)}
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => ocspProvRef.current?.click()}
+                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
+                    >
+                      <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
+                      <span className="truncate">
+                        {ocspProvFile ? ocspProvFile.name : 'Optional .prov'}
+                      </span>
+                    </button>
+                    <input
+                      ref={ocspProvRef}
+                      type="file"
+                      accept=".mobileprovision"
+                      className="hidden"
+                      onChange={(e) => setOcspProvFile(e.target.files?.[0] ?? null)}
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="password"
+                      value={ocspPassword}
+                      onChange={(e) => setOcspPassword(e.target.value)}
+                      placeholder=".p12 password"
+                      className="liquid-input flex-1 rounded-full px-3.5 py-2.5 text-[12.5px]"
+                    />
+                    <motion.button
+                      type="button"
+                      whileTap={{ scale: 0.95 }}
+                      transition={LIQUID_SPRING}
+                      disabled={ocspLoading}
+                      onClick={() => void handleRunOcspCheck()}
+                      className="rounded-full px-5 py-2.5 text-[12.5px] font-semibold text-white bg-sky-600 shrink-0 disabled:opacity-45"
+                    >
+                      {ocspLoading ? 'Checking...' : 'Inspect'}
+                    </motion.button>
+                  </div>
+                </div>
+              ) : (
+                <motion.button
+                  type="button"
+                  whileTap={{ scale: 0.97 }}
+                  transition={LIQUID_SPRING}
+                  disabled={ocspLoading || vaultCerts.length === 0}
+                  onClick={() => void handleRunOcspCheck()}
+                  className="w-full rounded-full py-3 text-[13px] font-semibold text-white bg-sky-600 disabled:opacity-45"
+                >
+                  {ocspLoading
+                    ? 'Querying Apple OCSP...'
+                    : activeVaultCert
+                      ? `Verify "${activeVaultCert.label}" with Apple OCSP`
+                      : 'No Saved Certificate'}
+                </motion.button>
+              )}
+
+              {ocspLoading && slowEngineHint && (
+                <p
+                  className="text-center text-[11.5px] font-medium"
+                  style={{ color: 'var(--lg-text-secondary)' }}
+                >
+                  Waking cloud engine (~20–30s on first run)...
+                </p>
+              )}
+
+              {ocspResult && (
+                <div
+                  className="rounded-[18px] p-3.5 space-y-2.5 text-[12px]"
+                  style={{
+                    background: 'var(--lg-surface-subtle)',
+                    border: '1px solid var(--lg-border)',
+                  }}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
+                      {ocspResult.status === 'valid' ? (
+                        <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldAlert className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="font-bold">
+                          {ocspResult.status === 'valid'
+                            ? 'Active (Good)'
+                            : ocspResult.status.toUpperCase()}
+                        </p>
+                        <p className="truncate" style={{ color: 'var(--lg-text-secondary)' }}>
+                          {ocspResult.teamName || ocspResult.commonName}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold bg-sky-500/15 text-sky-500 shrink-0">
+                      {ocspResult.daysRemaining}d left
+                    </span>
+                  </div>
+
+                  {ocspResult.revocationTime && (
+                    <p className="text-[11px] text-rose-500">
+                      Revoked: {ocspResult.revocationTime}
+                      {ocspResult.revocationReason ? ` (${ocspResult.revocationReason})` : ''}
+                    </p>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-2 text-[11px]">
+                    {ocspResult.certMatchesProfile !== null && (
+                      <div className="flex items-center gap-1.5">
+                        {ocspResult.certMatchesProfile ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                        )}
+                        <span>
+                          {ocspResult.certMatchesProfile ? 'Cert matches profile' : 'Profile mismatch'}
+                        </span>
+                      </div>
+                    )}
+                    {ocspResult.udidMatched !== null && (
+                      <div className="flex items-center gap-1.5">
+                        {ocspResult.udidMatched ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5 text-rose-500 shrink-0" />
+                        )}
+                        <span>
+                          {ocspResult.udidMatched ? 'Your UDID included' : 'UDID not in profile'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {ocspResult.entitlements.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {ocspResult.entitlements.map((ent) => (
+                        <span
+                          key={ent}
+                          className="rounded-full px-2 py-0.5 text-[10px] font-medium"
+                          style={{
+                            background: 'var(--lg-input-bg)',
+                            border: '1px solid var(--lg-border)',
+                          }}
+                        >
+                          {ent}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* ====================================================================
+          BOTTOM SHEET 3: ON-DEMAND A7STORE QUICK-SETUP SHEET (FREE TAB)
          ==================================================================== */}
       <AnimatePresence>
         {showA7SetupSheet && (
@@ -1000,7 +2110,10 @@ export function SignerView() {
                 }}
               >
                 <p className="text-[13px] font-bold">1. Turn ON Local VPN (Clash Mi)</p>
-                <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--lg-text-secondary)' }}>
+                <p
+                  className="text-[11.5px] leading-relaxed"
+                  style={{ color: 'var(--lg-text-secondary)' }}
+                >
                   Open <strong>Clash Mi → My Profiles → +</strong>, paste the VPN URL, and connect
                   on Wi-Fi. <strong className="text-rose-600">Do NOT paste this in a-Shell.</strong>
                 </p>
@@ -1045,7 +2158,10 @@ export function SignerView() {
                 }}
               >
                 <p className="text-[13px] font-bold">2. Install A7Store in a-Shell mini</p>
-                <p className="text-[11.5px] leading-relaxed" style={{ color: 'var(--lg-text-secondary)' }}>
+                <p
+                  className="text-[11.5px] leading-relaxed"
+                  style={{ color: 'var(--lg-text-secondary)' }}
+                >
                   Paste the setup command in <strong>a-Shell mini</strong> and press Return, then
                   type <code className="font-mono font-bold">a7store</code>.{' '}
                   <strong>A7SHOP Official Repo is already built-in!</strong>
@@ -1116,7 +2232,7 @@ export function SignerView() {
                 </div>
               </div>
 
-              {/* Step 3: Hide Terminal Forever via Home Screen Shortcut */}
+              {/* Step 3: Home Screen Shortcut */}
               <div
                 className="rounded-[18px] p-3.5 space-y-1"
                 style={{
@@ -1131,8 +2247,8 @@ export function SignerView() {
                 <p className="text-[11.5px] leading-relaxed opacity-95">
                   Inside <strong>A7Store → Options → Shortcuts</strong>, add the{' '}
                   <strong>A7Store</strong> Home Screen Shortcut (Execute Command:{' '}
-                  <code className="font-mono font-bold">a7store</code>). After that, tap the icon on
-                  your Home Screen to open A7Store directly like a native app!
+                  <code className="font-mono font-bold">a7store</code>). Tap it on your Home Screen
+                  to launch A7Store directly like a native app!
                 </p>
               </div>
 
@@ -1156,1067 +2272,6 @@ export function SignerView() {
           </div>
         )}
       </AnimatePresence>
-
-      {/* ====================================================================
-          TAB 1: CLOUD OTA (1-YEAR) — PAID CERT, VAULT CERT, OR BYOC .P12
-         ==================================================================== */}
-      {signerTab === 'cloud' && (
-        <>
-          {/* 1. Smart Certificate Status Card */}
-          {hasReadyCert ? (
-            <LiquidGlassCard className="p-3.5 space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div
-                    className="h-9 w-9 rounded-[14px] flex items-center justify-center shrink-0"
-                    style={{
-                      background: 'var(--lg-success-bg)',
-                      border: '1px solid var(--lg-success-border)',
-                    }}
-                  >
-                    <CheckCircle2 className="h-4.5 w-4.5 text-emerald-600" />
-                  </div>
-                  <div className="min-w-0">
-                    <p
-                      className="text-[11px] font-bold uppercase tracking-wide"
-                      style={{ color: 'var(--lg-success-text)' }}
-                    >
-                      Ready to Sign
-                    </p>
-                    <p className="text-[13.5px] font-semibold truncate">{activeCertDisplayName}</p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.selection();
-                    setShowCertSwitcher((v) => !v);
-                  }}
-                  className="rounded-full px-3 py-1 text-[11.5px] font-semibold shrink-0"
-                  style={{
-                    background: 'var(--lg-btn-sec-bg)',
-                    border: '1px solid var(--lg-btn-sec-border)',
-                    color: 'var(--lg-btn-sec-text)',
-                  }}
-                >
-                  {showCertSwitcher ? 'Done' : 'Change'}
-                </button>
-              </div>
-
-              <AnimatePresence initial={false}>
-                {showCertSwitcher && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: 'auto' }}
-                    exit={{ opacity: 0, height: 0 }}
-                    transition={{ duration: 0.18 }}
-                    className="overflow-hidden space-y-2 pt-1"
-                  >
-                    {vaultCerts.map((cert) => {
-                      const selected = !useOwnByoc && activeVaultCert?.id === cert.id;
-                      return (
-                        <div
-                          key={cert.id}
-                          onClick={() => {
-                            haptics.selection();
-                            setUseOwnByoc(false);
-                            setSelectedVaultCertId(cert.id);
-                          }}
-                          className="rounded-[14px] p-2.5 flex items-center justify-between gap-2 cursor-pointer"
-                          style={{
-                            background: selected
-                              ? 'var(--lg-pill-active)'
-                              : 'var(--lg-surface-subtle)',
-                            border: `1px solid ${selected ? 'var(--lg-accent-solid)' : 'var(--lg-border-strong)'}`,
-                          }}
-                        >
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <Lock className="h-3.5 w-3.5 text-sky-600 shrink-0" />
-                              <span className="text-[12px] font-semibold truncate">
-                                {cert.label}
-                              </span>
-                            </div>
-                            <p className="text-[11px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                              Team {cert.teamId} • {cert.ocspStatus.toUpperCase()}
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            aria-label="Delete certificate"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleDeleteVaultCert(cert.id);
-                            }}
-                            className="h-7 w-7 rounded-full flex items-center justify-center text-rose-500"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      );
-                    })}
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.selection();
-                        setUseOwnByoc((v) => !v);
-                      }}
-                      className="w-full rounded-full py-2 text-[12px] font-semibold"
-                      style={{
-                        background: 'var(--lg-btn-sec-bg)',
-                        border: '1px solid var(--lg-btn-sec-border)',
-                        color: 'var(--lg-btn-sec-text)',
-                      }}
-                    >
-                      {useOwnByoc ? 'Cancel custom .p12 upload' : '+ Upload another .p12 certificate'}
-                    </button>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </LiquidGlassCard>
-          ) : (
-            <LiquidGlassCard elevated className="p-4 space-y-3">
-              <div className="flex items-start gap-3">
-                <div className="h-10 w-10 rounded-[14px] bg-sky-600 flex items-center justify-center shrink-0">
-                  <ShieldCheck className="h-5 w-5 text-white" />
-                </div>
-                <div className="min-w-0">
-                  <h2 className="text-[15.5px] font-bold tracking-tight">
-                    1-Year Cloud OTA Signing
-                  </h2>
-                  <p
-                    className="text-[12px] mt-0.5 leading-relaxed"
-                    style={{ color: 'var(--lg-text-secondary)' }}
-                  >
-                    Install unlimited apps Over-The-Air directly from Telegram with zero VPN and no
-                    7-day refresh. Requires a developer certificate bound to your iPhone.
-                  </p>
-                </div>
-              </div>
-
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.97 }}
-                transition={LIQUID_SPRING}
-                onClick={handleGoToCertStore}
-                className="w-full rounded-full py-3 px-4 flex items-center justify-center gap-2 text-[13.5px] font-semibold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-[0_8px_22px_-6px_rgba(2,132,199,0.55)]"
-              >
-                <Store className="h-4 w-4" />
-                <span>Get 1-Year Official Cert</span>
-              </motion.button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.selection();
-                  setUseOwnByoc((v) => !v);
-                }}
-                className="w-full rounded-full py-2.5 px-3.5 flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
-                style={{
-                  background: 'var(--lg-btn-sec-bg)',
-                  border: '1px solid var(--lg-btn-sec-border)',
-                  color: 'var(--lg-btn-sec-text)',
-                }}
-              >
-                <FileKey2 className="h-4 w-4 text-sky-600 shrink-0" />
-                <span>Upload My Own .p12 Certificate</span>
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${useOwnByoc ? 'rotate-180' : ''}`}
-                />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setInviteSheetOpen(true)}
-                className="w-full rounded-full py-2.5 px-3.5 flex items-center justify-center gap-1.5 text-[12.5px] font-semibold"
-                style={{
-                  background: 'var(--lg-success-bg)',
-                  border: '1px solid var(--lg-success-border)',
-                  color: 'var(--lg-success-text)',
-                }}
-              >
-                <Gift className="h-4 w-4 shrink-0" />
-                <span>
-                  {(user?.freeCertVouchers ?? 0) > 0
-                    ? `Redeem Your ${user?.freeCertVouchers} Free Cert Voucher!`
-                    : `Earn Free 1-Year Cert (${user?.referralPoints ?? 0}/${referralThreshold} invites)`}
-                </span>
-              </button>
-
-              <p className="text-[12px] text-center pt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
-                Want 0 DZD free install right now?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.selection();
-                    setSignerTab('free');
-                  }}
-                  className="font-bold underline"
-                  style={{ color: 'var(--lg-accent)' }}
-                >
-                  Switch to Free (No PC) tab →
-                </button>
-              </p>
-            </LiquidGlassCard>
-          )}
-
-      {/* Expandable BYOC Upload Fields (only shown when user opts in) */}
-      <AnimatePresence initial={false}>
-        {useOwnByoc && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: 'auto' }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={{ duration: 0.2 }}
-            className="overflow-hidden"
-          >
-            <LiquidGlassCard className="p-4 space-y-2.5">
-              <p className="text-[13px] font-semibold">Upload Your .p12 Certificate</p>
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => p12InputRef.current?.click()}
-                  className="liquid-input rounded-[16px] p-3 text-left flex items-center gap-2"
-                >
-                  <FileKey2 className="h-4 w-4 text-sky-400 shrink-0" />
-                  <span className="text-[12px] truncate">
-                    {p12File ? p12File.name : 'Select .p12'}
-                  </span>
-                </button>
-                <input
-                  ref={p12InputRef}
-                  type="file"
-                  accept=".p12"
-                  className="hidden"
-                  onChange={(e) => setP12File(e.target.files?.[0] ?? null)}
-                />
-
-                <button
-                  type="button"
-                  onClick={() => provInputRef.current?.click()}
-                  className="liquid-input rounded-[16px] p-3 text-left flex items-center gap-2"
-                >
-                  <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-                  <span className="text-[12px] truncate">
-                    {provFile ? provFile.name : '.mobileprovision'}
-                  </span>
-                </button>
-                <input
-                  ref={provInputRef}
-                  type="file"
-                  accept=".mobileprovision"
-                  className="hidden"
-                  onChange={(e) => setProvFile(e.target.files?.[0] ?? null)}
-                />
-              </div>
-
-              <input
-                type="password"
-                value={p12Password}
-                onChange={(e) => setP12Password(e.target.value)}
-                placeholder="Certificate password (AES-256 encrypted)"
-                className="liquid-input w-full rounded-[14px] px-3.5 py-2.5 text-[13px]"
-              />
-
-              <label className="flex items-center gap-2 text-[12px] px-1 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={saveToVault}
-                  onChange={(e) => setSaveToVault(e.target.checked)}
-                  className="rounded accent-sky-400"
-                />
-                <span style={{ color: 'var(--lg-text-secondary)' }}>
-                  Save securely for 1-tap reuse next time
-                </span>
-              </label>
-
-              {saveToVault && (
-                <input
-                  type="text"
-                  value={vaultLabel}
-                  onChange={(e) => setVaultLabel(e.target.value)}
-                  placeholder="Nickname (e.g. My Dev Cert)"
-                  className="liquid-input w-full rounded-[14px] px-3.5 py-2 text-[12.5px]"
-                />
-              )}
-            </LiquidGlassCard>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* 1-Tap On-Device Bootstrap Banner (for active cert holders) */}
-      {hasReadyCert && bootstrapApps.length > 0 && (
-        <LiquidGlassCard className="p-3.5 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Rocket className="h-4 w-4 text-sky-400 shrink-0" />
-              <span className="text-[13px] font-semibold">1-Tap On-Device Signer</span>
-            </div>
-            <span className="text-[10.5px] font-medium text-emerald-400">Instant OTA</span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            {bootstrapApps.map((b) => (
-              <motion.button
-                key={b.id}
-                type="button"
-                whileTap={{ scale: 0.96 }}
-                transition={LIQUID_SPRING}
-                disabled={signing}
-                onClick={() =>
-                  void executeSigningFlow({
-                    url: b.downloadUrl,
-                    appName: b.name,
-                    bundleId: b.bundleId,
-                  })
-                }
-                className="rounded-[16px] p-2.5 text-left transition-colors disabled:opacity-50"
-                style={{
-                  background: 'var(--lg-surface-subtle)',
-                  border: '1px solid var(--lg-border)',
-                }}
-              >
-                <p className="text-[12.5px] font-semibold truncate">{b.name}</p>
-                <p
-                  className="text-[10.5px] mt-0.5 line-clamp-1"
-                  style={{ color: 'var(--lg-text-secondary)' }}
-                >
-                  {b.subtitle}
-                </p>
-              </motion.button>
-            ))}
-          </div>
-        </LiquidGlassCard>
-      )}
-
-      {/* 2. Ultra-Clean Main Signer Workspace (ONLY shown when user has a cert or opted into BYOC) */}
-      {canShowCloudWorkspace && (
-        <LiquidGlassCard elevated className="p-4 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h2 className="text-[17px] font-bold tracking-tight">Install iOS App</h2>
-            <p className="text-[12px]" style={{ color: 'var(--lg-text-secondary)' }}>
-              Fast OTA • Up to 200 MB
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 border border-emerald-300/35 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-400 shrink-0">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-            Cloud Engine
-          </span>
-        </div>
-
-        {/* 3-Tab IPA Source Switcher */}
-        <div
-          className="grid grid-cols-3 gap-1 rounded-full p-1"
-          style={{ background: 'var(--lg-input-bg)', border: '1px solid var(--lg-border)' }}
-        >
-          {([
-            { id: 'file', label: 'Upload', icon: UploadCloud },
-            { id: 'url', label: 'URL', icon: Globe },
-            { id: 'repos', label: 'Repos', icon: AppWindow },
-          ] as const).map((tab) => {
-            const Icon = tab.icon;
-            const active = ipaMode === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  haptics.selection();
-                  setIpaMode(tab.id);
-                }}
-                className="rounded-full py-1.5 text-[11.5px] font-semibold flex items-center justify-center gap-1 transition-all"
-                style={{
-                  background: active ? 'var(--lg-pill-active)' : 'transparent',
-                  color: active ? 'var(--lg-text-primary)' : 'var(--lg-text-muted)',
-                }}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {ipaMode === 'file' && (
-          <div className="space-y-2.5">
-            <div
-              role="button"
-              tabIndex={0}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setIsDragging(true);
-              }}
-              onDragLeave={() => setIsDragging(false)}
-              onDrop={handleDropIpa}
-              onClick={() => ipaInputRef.current?.click()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') ipaInputRef.current?.click();
-              }}
-              className="rounded-[20px] p-5 text-center cursor-pointer transition-colors"
-              style={{
-                background: isDragging ? 'rgba(56, 189, 248, 0.14)' : 'var(--lg-input-bg)',
-                border: `1.5px dashed ${isDragging || ipaFile ? 'var(--lg-accent-solid)' : 'var(--lg-border-strong)'}`,
-              }}
-            >
-              <input
-                ref={ipaInputRef}
-                type="file"
-                accept=".ipa,application/octet-stream"
-                className="hidden"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleSelectIpaFile(f);
-                }}
-              />
-              {ipaFile ? (
-                <div className="flex items-center justify-center gap-3 text-left">
-                  <div className="h-10 w-10 rounded-[14px] bg-sky-400/20 border border-sky-300/40 flex items-center justify-center shrink-0">
-                    <FileArchive className="h-5 w-5 text-sky-400" />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-[13.5px] font-semibold truncate">{ipaFile.name}</p>
-                    <p className="text-[11.5px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                      {formatBytes(ipaFile.size)} • {inspectingIpa ? 'Reading app info...' : 'Tap to change'}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center gap-1.5">
-                  <UploadCloud className="h-7 w-7 text-sky-400" />
-                  <p className="text-[13.5px] font-medium">Choose .IPA file to install</p>
-                  <p className="text-[11.5px]" style={{ color: 'var(--lg-text-muted)' }}>
-                    Instant local check before uploading
-                  </p>
-                </div>
-              )}
-            </div>
-
-            {ipaInfo && (ipaInfo.displayName || ipaInfo.bundleId || ipaInfo.isEncryptedFairPlay) && (
-              <div
-                className="rounded-[18px] p-3 space-y-1 text-[12px]"
-                style={{
-                  background: 'var(--lg-surface-subtle)',
-                  border: '1px solid var(--lg-border)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold truncate">
-                    {ipaInfo.displayName || 'Detected iOS App'}
-                  </span>
-                  {ipaInfo.version && (
-                    <span className="rounded-full px-2 py-0.5 text-[10px] font-semibold bg-sky-400/15 text-sky-400 shrink-0">
-                      v{ipaInfo.version}
-                    </span>
-                  )}
-                </div>
-                {ipaInfo.bundleId && (
-                  <p className="font-mono text-[11px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
-                    {ipaInfo.bundleId}
-                    {ipaInfo.minOsVersion ? ` • iOS ${ipaInfo.minOsVersion}+` : ''}
-                  </p>
-                )}
-                {ipaInfo.isEncryptedFairPlay && (
-                  <p className="flex items-center gap-1.5 text-[11.5px] font-medium text-amber-400 pt-1">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                    <span>FairPlay encrypted IPA detected (decrypted IPA required)</span>
-                  </p>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {ipaMode === 'url' && (
-          <div className="space-y-1.5">
-            <input
-              type="url"
-              value={directIpaUrl}
-              onChange={(e) => setDirectIpaUrl(e.target.value)}
-              placeholder="https://example.com/App.ipa"
-              className="liquid-input w-full rounded-[16px] px-3.5 py-3 text-[13px]"
-            />
-            <p className="text-[11px] px-1" style={{ color: 'var(--lg-text-muted)' }}>
-              Zero-Upload Cloud Sign: downloaded directly on our server.
-            </p>
-          </div>
-        )}
-
-        {ipaMode === 'repos' && (
-          <div className="space-y-3">
-            {curatedRepos.length > 0 && (
-              <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5">
-                {curatedRepos.map((repo) => (
-                  <button
-                    key={repo.url}
-                    type="button"
-                    onClick={() => void handleFetchRepo(repo.url)}
-                    className="shrink-0 rounded-full px-3 py-1.5 text-[11.5px] font-semibold transition-transform active:scale-95"
-                    style={{
-                      background:
-                        repoUrlInput === repo.url ? 'var(--lg-pill-active)' : 'var(--lg-surface-subtle)',
-                      border: '1px solid var(--lg-border)',
-                    }}
-                  >
-                    {repo.name}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input
-                type="url"
-                value={repoUrlInput}
-                onChange={(e) => setRepoUrlInput(e.target.value)}
-                placeholder="Paste AltStore / Feather JSON repo URL..."
-                className="liquid-input flex-1 rounded-full px-3.5 py-2 text-[12px]"
-              />
-              <motion.button
-                type="button"
-                whileTap={{ scale: 0.95 }}
-                transition={LIQUID_SPRING}
-                disabled={loadingRepo}
-                onClick={() => void handleFetchRepo()}
-                className="rounded-full px-4 py-2 text-[12px] font-semibold shrink-0"
-                style={{
-                  background: 'var(--lg-pill-active)',
-                  border: '1px solid var(--lg-border-strong)',
-                }}
-              >
-                {loadingRepo ? 'Loading...' : 'Load'}
-              </motion.button>
-            </div>
-
-            {repoApps.length > 0 && (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12px] font-semibold truncate">{repoName}</span>
-                  <div className="relative w-36">
-                    <Search
-                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5"
-                      style={{ color: 'var(--lg-text-muted)' }}
-                    />
-                    <input
-                      type="search"
-                      value={repoSearch}
-                      onChange={(e) => setRepoSearch(e.target.value)}
-                      placeholder="Filter..."
-                      className="liquid-input w-full rounded-full py-1 pl-7 pr-2.5 text-[11.5px]"
-                    />
-                  </div>
-                </div>
-
-                <div className="max-h-60 overflow-y-auto space-y-2 pr-0.5">
-                  {filteredRepoApps.map((app) => (
-                    <div
-                      key={`${app.bundleId}-${app.downloadUrl}`}
-                      className="rounded-[16px] p-2.5 flex items-center justify-between gap-2.5"
-                      style={{
-                        background: 'var(--lg-surface-subtle)',
-                        border: '1px solid var(--lg-border)',
-                      }}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {app.iconUrl ? (
-                          <img
-                            src={app.iconUrl}
-                            alt=""
-                            loading="lazy"
-                            className="h-9 w-9 rounded-[10px] object-cover shrink-0 bg-slate-800"
-                          />
-                        ) : (
-                          <div className="h-9 w-9 rounded-[10px] bg-sky-400/15 border border-sky-300/30 flex items-center justify-center shrink-0">
-                            <AppWindow className="h-4 w-4 text-sky-400" />
-                          </div>
-                        )}
-                        <div className="min-w-0">
-                          <p className="text-[12.5px] font-semibold truncate">{app.name}</p>
-                          <p
-                            className="text-[10.5px] truncate"
-                            style={{ color: 'var(--lg-text-secondary)' }}
-                          >
-                            v{app.version} • {formatBytes(app.sizeBytes)}
-                          </p>
-                        </div>
-                      </div>
-
-                      <motion.button
-                        type="button"
-                        whileTap={{ scale: 0.94 }}
-                        transition={LIQUID_SPRING}
-                        disabled={signing}
-                        onClick={() =>
-                          void executeSigningFlow({
-                            url: app.downloadUrl,
-                            appName: app.name,
-                            bundleId: app.bundleId || undefined,
-                          })
-                        }
-                        className="shrink-0 rounded-full px-3 py-1.5 text-[11px] font-semibold text-slate-950 bg-sky-400 disabled:opacity-45"
-                      >
-                        Cloud Sign
-                      </motion.button>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Collapsible Advanced Customization Accordion + Primary Sign CTA */}
-        {ipaMode !== 'repos' && (
-          <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.selection();
-                setShowAdvanced((v) => !v);
-              }}
-              className="w-full rounded-[14px] px-3.5 py-2.5 flex items-center justify-between text-[12px] font-semibold"
-              style={{
-                background: 'var(--lg-surface-subtle)',
-                border: '1px solid var(--lg-border)',
-                color: 'var(--lg-text-secondary)',
-              }}
-            >
-              <span className="inline-flex items-center gap-2">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-                Advanced Customization (Optional)
-              </span>
-              <ChevronDown
-                className={`h-4 w-4 transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`}
-              />
-            </button>
-
-            <AnimatePresence initial={false}>
-              {showAdvanced && (
-                <motion.div
-                  initial={{ opacity: 0, height: 0 }}
-                  animate={{ opacity: 1, height: 'auto' }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.2 }}
-                  className="overflow-hidden space-y-2.5"
-                >
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <input
-                      type="text"
-                      value={customAppName}
-                      onChange={(e) => setCustomAppName(e.target.value)}
-                      placeholder="App Display Name"
-                      className="liquid-input rounded-[14px] px-3.5 py-2.5 text-[12.5px]"
-                    />
-                    <input
-                      type="text"
-                      value={customBundleId}
-                      onChange={(e) => setCustomBundleId(e.target.value)}
-                      placeholder="Bundle ID (clone)"
-                      className="liquid-input rounded-[14px] px-3.5 py-2.5 text-[12.5px]"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => tweakInputRef.current?.click()}
-                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
-                    >
-                      <Layers className="h-4 w-4 text-indigo-400 shrink-0" />
-                      <span className="truncate">
-                        {tweakFiles.length > 0 ? `${tweakFiles.length} tweak(s)` : 'Inject .dylib / .deb'}
-                      </span>
-                    </button>
-                    <input
-                      ref={tweakInputRef}
-                      type="file"
-                      multiple
-                      accept=".dylib,.deb"
-                      className="hidden"
-                      onChange={(e) => setTweakFiles(Array.from(e.target.files ?? []))}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => iconInputRef.current?.click()}
-                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
-                    >
-                      <ImagePlus className="h-4 w-4 text-cyan-400 shrink-0" />
-                      <span className="truncate">
-                        {customIconFile ? customIconFile.name : 'Custom App Icon'}
-                      </span>
-                    </button>
-                    <input
-                      ref={iconInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg"
-                      className="hidden"
-                      onChange={(e) => setCustomIconFile(e.target.files?.[0] ?? null)}
-                    />
-                  </div>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
-            <motion.button
-              type="button"
-              whileTap={{ scale: 0.97 }}
-              transition={LIQUID_SPRING}
-              disabled={signing}
-              onClick={() => void executeSigningFlow()}
-              className="w-full rounded-full py-3.5 px-4 flex items-center justify-center gap-2 text-[14px] font-semibold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-[0_10px_28px_-8px_rgba(2,132,199,0.65)] disabled:opacity-50"
-            >
-              {signing ? (
-                <>
-                  <Sparkles className="h-4 w-4 animate-spin" />
-                  <span>
-                    {uploadPct !== null && uploadPct < 100
-                      ? `Uploading IPA (${uploadPct}%)...`
-                      : 'Signing App...'}
-                  </span>
-                </>
-              ) : (
-                <>
-                  <Cpu className="h-4 w-4" />
-                  <span>Sign &amp; Generate OTA Install</span>
-                </>
-              )}
-            </motion.button>
-
-            {signing && slowEngineHint && (
-              <p
-                className="text-center text-[11.5px] font-medium"
-                style={{ color: 'var(--lg-text-secondary)' }}
-              >
-                Waking cloud engine (~20–30s on first run)...
-              </p>
-            )}
-          </div>
-        )}
-        </LiquidGlassCard>
-      )}
-
-      {/* 3. Recent Signed Builds */}
-      {(canShowCloudWorkspace || signingJobs.length > 0) && (
-        <div className="space-y-2.5">
-        <div className="flex items-center justify-between px-1">
-          <h3 className="text-[13.5px] font-semibold">Recent OTA Builds</h3>
-          <span className="text-[11px]" style={{ color: 'var(--lg-text-muted)' }}>
-            Expires after 24h
-          </span>
-        </div>
-
-        {signingJobs.length === 0 ? (
-          <LiquidGlassCard className="p-4 text-center">
-            <p className="text-[12.5px]" style={{ color: 'var(--lg-text-secondary)' }}>
-              Signed apps will appear here with a 1-tap Install button.
-            </p>
-          </LiquidGlassCard>
-        ) : (
-          signingJobs.map((job) => (
-            <LiquidGlassCard key={job.jobUuid} className="p-3.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <p className="text-[13.5px] font-semibold truncate">
-                    {job.customAppName || job.originalFilename}
-                  </p>
-                  <p className="text-[11px] truncate" style={{ color: 'var(--lg-text-secondary)' }}>
-                    {job.customBundleId || job.originalFilename} • {formatBytes(job.fileSizeBytes)}
-                  </p>
-                </div>
-
-                {job.status === 'ready' && job.otaInstallUrl ? (
-                  <motion.button
-                    type="button"
-                    whileTap={{ scale: 0.95 }}
-                    transition={LIQUID_SPRING}
-                    onClick={() => {
-                      haptics.impact('medium');
-                      openExternalSafariLink(job.otaInstallUrl!);
-                    }}
-                    className="shrink-0 flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] font-semibold text-white bg-emerald-600"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    <span>Install OTA</span>
-                  </motion.button>
-                ) : job.status === 'signing' || job.status === 'queued' ? (
-                  <span
-                    className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
-                    style={{
-                      background: 'var(--lg-btn-sec-bg)',
-                      border: '1px solid var(--lg-btn-sec-border)',
-                      color: 'var(--lg-accent)',
-                    }}
-                  >
-                    <Sparkles className="h-3 w-3 animate-spin" />
-                    <span>Signing...</span>
-                  </span>
-                ) : (
-                  <span
-                    className="shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
-                    style={{
-                      background:
-                        job.status === 'failed'
-                          ? 'rgba(244, 63, 94, 0.14)'
-                          : 'var(--lg-btn-sec-bg)',
-                      border:
-                        job.status === 'failed'
-                          ? '1px solid rgba(244, 63, 94, 0.35)'
-                          : '1px solid var(--lg-btn-sec-border)',
-                      color: job.status === 'failed' ? '#e11d48' : 'var(--lg-accent)',
-                    }}
-                  >
-                    {job.status}
-                  </span>
-                )}
-              </div>
-              {job.status === 'failed' && job.errorMessage && (
-                <p className="mt-2 text-[11.5px] text-rose-500 leading-snug break-words">
-                  {job.errorMessage}
-                </p>
-              )}
-            </LiquidGlassCard>
-          ))
-        )}
-        </div>
-      )}
-
-      {/* 4. Compact Collapsible Certificate Inspector Tool */}
-      <LiquidGlassCard className="p-3.5">
-        <button
-          type="button"
-          onClick={() => {
-            haptics.selection();
-            setShowInspector((v) => !v);
-          }}
-          className="w-full flex items-center justify-between gap-2 text-left"
-        >
-          <div className="flex items-center gap-2.5">
-            <ShieldCheck className="h-4.5 w-4.5 text-sky-400 shrink-0" />
-            <div>
-              <h3 className="text-[13.5px] font-semibold">Certificate Inspector</h3>
-              <p className="text-[11px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                Check Apple OCSP revoke status &amp; UDID match
-              </p>
-            </div>
-          </div>
-          <ChevronDown
-            className={`h-4 w-4 shrink-0 transition-transform duration-200 ${showInspector ? 'rotate-180' : ''}`}
-            style={{ color: 'var(--lg-text-secondary)' }}
-          />
-        </button>
-
-        <AnimatePresence initial={false}>
-          {showInspector && (
-            <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: 'auto' }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.2 }}
-              className="overflow-hidden pt-3.5 space-y-3"
-            >
-              <div
-                className="grid grid-cols-2 gap-1 rounded-full p-0.5 text-[11.5px] font-semibold"
-                style={{ background: 'var(--lg-input-bg)', border: '1px solid var(--lg-border)' }}
-              >
-                {(['vault', 'file'] as const).map((src) => (
-                  <button
-                    key={src}
-                    type="button"
-                    onClick={() => setOcspSource(src)}
-                    className="rounded-full py-1.5"
-                    style={{
-                      background: ocspSource === src ? 'var(--lg-pill-active)' : 'transparent',
-                      color: ocspSource === src ? 'var(--lg-text-primary)' : 'var(--lg-text-muted)',
-                    }}
-                  >
-                    {src === 'vault' ? 'Saved Certificate' : 'Upload .p12 File'}
-                  </button>
-                ))}
-              </div>
-
-              {ocspSource === 'file' ? (
-                <div className="space-y-2">
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => ocspP12Ref.current?.click()}
-                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
-                    >
-                      <FileKey2 className="h-4 w-4 text-sky-400 shrink-0" />
-                      <span className="truncate">{ocspP12File ? ocspP12File.name : 'Upload .p12'}</span>
-                    </button>
-                    <input
-                      ref={ocspP12Ref}
-                      type="file"
-                      accept=".p12"
-                      className="hidden"
-                      onChange={(e) => setOcspP12File(e.target.files?.[0] ?? null)}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => ocspProvRef.current?.click()}
-                      className="liquid-input rounded-[14px] px-3 py-2.5 flex items-center gap-2 text-[12px]"
-                    >
-                      <ShieldCheck className="h-4 w-4 text-emerald-400 shrink-0" />
-                      <span className="truncate">
-                        {ocspProvFile ? ocspProvFile.name : 'Optional .prov'}
-                      </span>
-                    </button>
-                    <input
-                      ref={ocspProvRef}
-                      type="file"
-                      accept=".mobileprovision"
-                      className="hidden"
-                      onChange={(e) => setOcspProvFile(e.target.files?.[0] ?? null)}
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={ocspPassword}
-                      onChange={(e) => setOcspPassword(e.target.value)}
-                      placeholder=".p12 password"
-                      className="liquid-input flex-1 rounded-full px-3.5 py-2 text-[12.5px]"
-                    />
-                    <motion.button
-                      type="button"
-                      whileTap={{ scale: 0.95 }}
-                      transition={LIQUID_SPRING}
-                      disabled={ocspLoading}
-                      onClick={handleRunOcspCheck}
-                      className="rounded-full px-4 py-2 text-[12px] font-semibold shrink-0"
-                      style={{
-                        background: 'var(--lg-pill-active)',
-                        border: '1px solid var(--lg-border-strong)',
-                      }}
-                    >
-                      {ocspLoading ? 'Checking...' : 'Inspect'}
-                    </motion.button>
-                  </div>
-                </div>
-              ) : (
-                <motion.button
-                  type="button"
-                  whileTap={{ scale: 0.97 }}
-                  transition={LIQUID_SPRING}
-                  disabled={ocspLoading || vaultCerts.length === 0}
-                  onClick={handleRunOcspCheck}
-                  className="w-full rounded-full py-2.5 text-[12.5px] font-semibold disabled:opacity-45"
-                  style={{
-                    background: 'var(--lg-pill-active)',
-                    border: '1px solid var(--lg-border-strong)',
-                  }}
-                >
-                  {ocspLoading
-                    ? 'Querying Apple OCSP...'
-                    : activeVaultCert
-                      ? `Verify "${activeVaultCert.label}" with Apple OCSP`
-                      : 'No Saved Certificate'}
-                </motion.button>
-              )}
-
-              {ocspLoading && slowEngineHint && (
-                <p
-                  className="text-center text-[11.5px] font-medium"
-                  style={{ color: 'var(--lg-text-secondary)' }}
-                >
-                  Waking cloud engine (~20–30s on first run)...
-                </p>
-              )}
-
-              {ocspResult && (
-                <div
-                  className="rounded-[18px] p-3.5 space-y-2.5 text-[12px]"
-                  style={{
-                    background: 'var(--lg-surface-subtle)',
-                    border: '1px solid var(--lg-border)',
-                  }}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex items-start gap-2 min-w-0">
-                      {ocspResult.status === 'valid' ? (
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
-                      ) : (
-                        <ShieldAlert className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
-                      )}
-                      <div className="min-w-0">
-                        <p className="font-bold">
-                          {ocspResult.status === 'valid'
-                            ? 'Active (Good)'
-                            : ocspResult.status.toUpperCase()}
-                        </p>
-                        <p className="truncate" style={{ color: 'var(--lg-text-secondary)' }}>
-                          {ocspResult.teamName || ocspResult.commonName}
-                        </p>
-                      </div>
-                    </div>
-                    <span className="rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold bg-sky-400/15 text-sky-400 shrink-0">
-                      {ocspResult.daysRemaining}d left
-                    </span>
-                  </div>
-
-                  {ocspResult.revocationTime && (
-                    <p className="text-[11px] text-rose-400">
-                      Revoked: {ocspResult.revocationTime}
-                      {ocspResult.revocationReason ? ` (${ocspResult.revocationReason})` : ''}
-                    </p>
-                  )}
-
-                  <div className="grid grid-cols-2 gap-2 text-[11px]">
-                    {ocspResult.certMatchesProfile !== null && (
-                      <div className="flex items-center gap-1.5">
-                        {ocspResult.certMatchesProfile ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-                        )}
-                        <span>
-                          {ocspResult.certMatchesProfile ? 'Cert matches profile' : 'Profile mismatch'}
-                        </span>
-                      </div>
-                    )}
-                    {ocspResult.udidMatched !== null && (
-                      <div className="flex items-center gap-1.5">
-                        {ocspResult.udidMatched ? (
-                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                        ) : (
-                          <XCircle className="h-3.5 w-3.5 text-rose-400 shrink-0" />
-                        )}
-                        <span>
-                          {ocspResult.udidMatched ? 'Your UDID included' : 'UDID not in profile'}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {ocspResult.entitlements.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 pt-1">
-                      {ocspResult.entitlements.map((ent) => (
-                        <span
-                          key={ent}
-                          className="rounded-full px-2 py-0.5 text-[10px] font-medium"
-                          style={{
-                            background: 'var(--lg-input-bg)',
-                            border: '1px solid var(--lg-border)',
-                          }}
-                        >
-                          {ent}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
-      </LiquidGlassCard>
-        </>
-      )}
     </div>
   );
 }
