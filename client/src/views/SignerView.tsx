@@ -46,13 +46,11 @@ import { bindTelegramBackButton, haptics, openExternalSafariLink } from '../lib/
 import { useAppStore } from '../store/useAppStore';
 
 const MAX_CLOUD_IPA_BYTES = 200 * 1024 * 1024;
-const A7PASS_SHORTCUT_NAME = 'A7Pass Bridge';
 
-function triggerA7PassBridge(command: string): void {
-  const url =
-    `shortcuts://run-shortcut?name=${encodeURIComponent(A7PASS_SHORTCUT_NAME)}` +
-    `&input=text&text=${encodeURIComponent(command)}`;
-  openExternalSafariLink(url);
+function triggerA7PassBridge(edgeOrigin: string, command: string, label?: string): void {
+  const params = new URLSearchParams({ target: 'bridge', cmd: command });
+  if (label) params.set('label', label);
+  openExternalSafariLink(`${edgeOrigin}/free/launch?${params.toString()}`);
 }
 
 function formatBytes(bytes: number): string {
@@ -231,7 +229,9 @@ export function SignerView() {
     [a7shopRepoUrl]
   );
   const freeLoopbackUrl = `${edgeOrigin}/free/loopback.yaml`;
-  const clashMiDeepLink = `clashmi://install-config?url=${encodeURIComponent(freeLoopbackUrl)}&name=A7SHOP`;
+  const clashMiBounceUrl = `${edgeOrigin}/free/launch?target=clashmi`;
+  const shortcutsBounceUrl = `${edgeOrigin}/free/launch?target=shortcuts`;
+  const sideStoreBounceUrl = `${edgeOrigin}/free/launch?target=sidestore`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
   const bridgeBootstrapCmd = `${freeInstallCmd} && a7store`;
 
@@ -374,11 +374,11 @@ export function SignerView() {
         'success',
         `A7Pass Bridge: connecting VPN & installing ${app.name}...`
       );
-      triggerA7PassBridge(`a7store install ${app.downloadUrl}`);
+      triggerA7PassBridge(edgeOrigin, `a7store install ${app.downloadUrl}`, app.name);
       return;
     }
     showToast('success', 'A7Pass Bridge: connecting VPN & opening A7Store...');
-    triggerA7PassBridge('a7store');
+    triggerA7PassBridge(edgeOrigin, 'a7store', 'A7Store');
   };
 
   const handleInstallCustomFreeUrl = () => {
@@ -2151,11 +2151,7 @@ export function SignerView() {
                   </p>
                   <button
                     type="button"
-                    onClick={() =>
-                      openExternalSafariLink(
-                        `sidestore://source?url=${encodeURIComponent(a7shopRepoUrl)}`
-                      )
-                    }
+                    onClick={() => openExternalSafariLink(sideStoreBounceUrl)}
                     className="w-full rounded-[12px] py-2 text-[12px] font-semibold text-white bg-sky-600"
                   >
                     Add A7SHOP Repo to SideStore
@@ -2228,7 +2224,7 @@ export function SignerView() {
                   transition={LIQUID_SPRING}
                   onClick={() => {
                     haptics.impact('medium');
-                    openExternalSafariLink(clashMiDeepLink);
+                    openExternalSafariLink(clashMiBounceUrl);
                   }}
                   className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-sky-600"
                 >
@@ -2287,7 +2283,7 @@ export function SignerView() {
                     type="button"
                     onClick={() => {
                       haptics.impact('light');
-                      openExternalSafariLink(a7passShortcutUrl || 'shortcuts://');
+                      openExternalSafariLink(a7passShortcutUrl || shortcutsBounceUrl);
                     }}
                     className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-1.5 text-[12px] font-bold"
                     style={{
@@ -2316,7 +2312,7 @@ export function SignerView() {
                         'success',
                         'Launching A7Pass Bridge: connecting VPN & auto-installing A7Store...'
                       );
-                      triggerA7PassBridge(bridgeBootstrapCmd);
+                      triggerA7PassBridge(edgeOrigin, bridgeBootstrapCmd, 'Auto-Install A7Store');
                     }}
                     className="w-full rounded-[12px] py-2.5 px-3 flex items-center justify-center gap-2 text-[12.5px] font-bold text-white bg-emerald-600 shadow-sm"
                   >
@@ -2339,10 +2335,14 @@ export function SignerView() {
                       'success',
                       `A7Pass Bridge ready! Installing ${selectedFreeApp.name}...`
                     );
-                    triggerA7PassBridge(`a7store install ${selectedFreeApp.downloadUrl}`);
+                    triggerA7PassBridge(
+                      edgeOrigin,
+                      `a7store install ${selectedFreeApp.downloadUrl}`,
+                      selectedFreeApp.name
+                    );
                   } else {
                     showToast('success', 'A7Pass Bridge marked Ready! Opening A7Store...');
-                    triggerA7PassBridge('a7store');
+                    triggerA7PassBridge(edgeOrigin, 'a7store', 'A7Store');
                   }
                 }}
                 className="w-full rounded-full py-3 px-4 flex items-center justify-center gap-2 text-[13.5px] font-bold text-white bg-gradient-to-r from-sky-500 to-blue-600 shadow-sm"

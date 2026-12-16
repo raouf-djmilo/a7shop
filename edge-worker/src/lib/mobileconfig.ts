@@ -277,6 +277,89 @@ export function buildOtaRedirectHtml(params: {
 }
 
 /**
+ * Apple Safari HTTPS bounce page for iOS custom URL schemes (`shortcuts://`, `clashmi://`,
+ * `ashellmini://`, `sidestore://`). Telegram iOS WKWebView blocks non-HTTP(S) navigations
+ * directly, so opening this HTTPS page via `Telegram.WebApp.openLink` hands off cleanly to Safari.
+ */
+export function buildBridgeLaunchHtml(params: {
+  title: string;
+  subtitle: string;
+  buttonLabel: string;
+  deepLink: string;
+  botUsername: string;
+  secondaryHref?: string;
+  secondaryLabel?: string;
+  hint?: string;
+}): string {
+  const safeTitle = escapeXml(params.title);
+  const safeSub = escapeXml(params.subtitle);
+  const safeBtn = escapeXml(params.buttonLabel);
+  const safeHref = escapeXml(params.deepLink);
+  const safeBot = escapeXml(params.botUsername);
+  const safeHint = params.hint ? escapeXml(params.hint) : '';
+  const secondaryBlock =
+    params.secondaryHref && params.secondaryLabel
+      ? `<a class="btn-sec" href="${escapeXml(params.secondaryHref)}">${escapeXml(params.secondaryLabel)}</a>`
+      : '';
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>A7 Pass — ${safeTitle}</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+      background: radial-gradient(circle at 20% 10%, rgba(56,189,248,.22), transparent 55%),
+                  radial-gradient(circle at 80% 80%, rgba(16,185,129,.20), transparent 55%), #050811;
+      color: #f5f8ff;
+    }
+    .card {
+      width: 100%; max-width: 390px; padding: 28px 24px; border-radius: 28px; text-align: center;
+      background: rgba(20, 29, 48, 0.72); backdrop-filter: blur(24px) saturate(180%);
+      -webkit-backdrop-filter: blur(24px) saturate(180%);
+      border: 1px solid rgba(255,255,255,0.22);
+      box-shadow: 0 24px 50px -16px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.35);
+    }
+    h1 { font-size: 20px; margin: 0 0 8px; letter-spacing: -0.02em; }
+    p { font-size: 13.5px; color: rgba(215,228,255,0.78); line-height: 1.5; margin: 0 0 20px; }
+    .btn {
+      display: block; width: 100%; box-sizing: border-box; padding: 14px 18px;
+      border-radius: 999px; font-weight: 700; font-size: 15px; text-decoration: none;
+      color: #04101d; background: linear-gradient(90deg, #34d399, #38bdf8);
+      box-shadow: 0 10px 26px -8px rgba(56,189,248,0.75);
+    }
+    .btn-sec {
+      display: block; width: 100%; box-sizing: border-box; margin-top: 10px; padding: 11px 16px;
+      border-radius: 999px; font-weight: 600; font-size: 13px; text-decoration: none;
+      color: #e2e8f0; background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.18);
+    }
+    .hint { margin-top: 14px; font-size: 11.5px; color: rgba(186,206,245,0.65); line-height: 1.45; }
+    .sub { display: inline-block; margin-top: 14px; font-size: 12.5px; color: #7dd3fc; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <h1>${safeTitle}</h1>
+    <p>${safeSub}</p>
+    <a id="launchBtn" class="btn" href="${safeHref}">${safeBtn}</a>
+    ${secondaryBlock}
+    ${safeHint ? `<div class="hint">${safeHint}</div>` : ''}
+    <a class="sub" href="https://t.me/${safeBot}">Return to A7SHOP in Telegram</a>
+  </main>
+  <script>
+    setTimeout(function () {
+      window.location.href = ${JSON.stringify(params.deepLink)};
+    }, 250);
+  </script>
+</body>
+</html>`;
+}
+
+/**
  * Confirmation HTML shown in iOS Safari after Apple Profile Service completes
  * `POST /udid/callback` -> `301` -> `/udid/complete`.
  * Auto-launches `https://t.me/<bot>?startapp=udid_<nonce>` and includes a 1-tap

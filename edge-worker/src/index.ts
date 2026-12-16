@@ -7,6 +7,7 @@ import {
 } from './lib/crypto';
 import { createR2PresignedUrl } from './lib/s3v4';
 import {
+  buildBridgeLaunchHtml,
   buildOtaRedirectHtml,
   buildUdidCompleteHtml,
   buildUdidMobileConfig,
@@ -1020,6 +1021,86 @@ app.get('/free/version.txt', () => {
       'Cache-Control': 'no-cache',
     },
   });
+});
+
+// HTTPS Safari Bounce for iOS Custom Schemes (`shortcuts://`, `clashmi://`, `ashellmini://`, `sidestore://`)
+// Required because Telegram iOS WKWebView blocks direct non-HTTP(S) navigations.
+app.get('/free/launch', (c) => {
+  const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+  const botUsername = c.env.MINI_APP_BOT_USERNAME || 'A7Pass_bot';
+  const target = (c.req.query('target') || 'bridge').toLowerCase();
+
+  if (target === 'clashmi') {
+    const profileUrl = `${base}/free/loopback.yaml`;
+    const deepLink = `clashmi://install-config?url=${encodeURIComponent(profileUrl)}&name=A7SHOP`;
+    return c.html(
+      buildBridgeLaunchHtml({
+        title: 'Add Loopback VPN to Clash Mi',
+        subtitle: 'Tap Open when iOS asks, then tap Add inside Clash Mi and connect on Wi-Fi.',
+        buttonLabel: 'Open Clash Mi & Add Profile',
+        deepLink,
+        botUsername,
+        hint: 'Make sure Clash Mi is installed from the App Store first.',
+      })
+    );
+  }
+
+  if (target === 'shortcuts') {
+    return c.html(
+      buildBridgeLaunchHtml({
+        title: 'Open Apple Shortcuts',
+        subtitle: 'Create the A7Pass Bridge Shortcut once to enable 1-tap auto-VPN installs.',
+        buttonLabel: 'Open Shortcuts App',
+        deepLink: 'shortcuts://',
+        botUsername,
+      })
+    );
+  }
+
+  if (target === 'ashell') {
+    return c.html(
+      buildBridgeLaunchHtml({
+        title: 'Open a-Shell mini',
+        subtitle: 'Launching a-Shell mini on your iPhone.',
+        buttonLabel: 'Open a-Shell mini',
+        deepLink: 'ashellmini://',
+        botUsername,
+      })
+    );
+  }
+
+  if (target === 'sidestore') {
+    const repoUrl = `${base}/repo/a7shop.json`;
+    return c.html(
+      buildBridgeLaunchHtml({
+        title: 'Add A7SHOP Repo to SideStore',
+        subtitle: 'Imports A7SHOP Official Repo directly into SideStore.',
+        buttonLabel: 'Open in SideStore',
+        deepLink: `sidestore://source?url=${encodeURIComponent(repoUrl)}`,
+        botUsername,
+      })
+    );
+  }
+
+  // Default: `bridge` -> run `A7Pass Bridge` Shortcut with command text input
+  const rawCmd = (c.req.query('cmd') || 'a7store').trim().slice(0, 600);
+  const label = (c.req.query('label') || 'A7Store').trim().slice(0, 80);
+  const deepLink =
+    `shortcuts://run-shortcut?name=${encodeURIComponent('A7Pass Bridge')}` +
+    `&input=text&text=${encodeURIComponent(rawCmd)}`;
+
+  return c.html(
+    buildBridgeLaunchHtml({
+      title: `A7Pass Bridge — ${label}`,
+      subtitle: 'Tap Open when iOS asks to connect Clash Mi VPN and run A7Store automatically.',
+      buttonLabel: `Launch ${label} Now`,
+      deepLink,
+      botUsername,
+      secondaryHref: 'shortcuts://',
+      secondaryLabel: 'Open Shortcuts App (if not created yet)',
+      hint: 'Requires the "A7Pass Bridge" Shortcut in Apple Shortcuts. Tap the button above if it did not open automatically.',
+    })
+  );
 });
 
 app.get('/free/a7store.tar.gz', async (c) => {
