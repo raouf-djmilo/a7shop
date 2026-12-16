@@ -1104,8 +1104,15 @@ app.get('/bridge/session/:token/state', async (c) => {
   return c.json(
     {
       ...state,
-      connected: !stale && rawStatus !== 'offline',
-      status: stale && rawStatus !== 'needs_setup' ? 'offline' : rawStatus,
+      connected:
+        !stale &&
+        rawStatus !== 'offline' &&
+        rawStatus !== 'error' &&
+        rawStatus !== 'needs_setup',
+      status:
+        stale && rawStatus !== 'needs_setup' && rawStatus !== 'error'
+          ? 'offline'
+          : rawStatus,
       ageMs,
     },
     200,
@@ -1274,6 +1281,113 @@ app.get('/free/launch', (c) => {
       hint: `Requires "${shortcutName}" in Apple Shortcuts (tip: use "Execute Long Command" to run silently in background without opening the terminal window).`,
     })
   );
+});
+
+app.get('/free/boot.py', (c) => {
+  const defaultBase = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+  // Zero-shell-operator pure Python bootstrapper (avoids a-Shell ios_system `status 2` on ||, &&, ;)
+  const py = `import json, os, sys, tarfile, urllib.request
+
+token = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+edge = (sys.argv[2].strip() if len(sys.argv) > 2 else ${JSON.stringify(defaultBase)}).rstrip("/")
+state_url = edge + "/bridge/session/" + token + "/state"
+
+def report(payload):
+    if len(token) < 24:
+        return
+    try:
+        req = urllib.request.Request(
+            state_url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "A7Store-Boot/1.5.1"},
+            method="POST",
+        )
+        urllib.request.urlopen(req, timeout=8).read()
+    except Exception:
+        pass
+
+def wipe(path):
+    for root, dirs, files in os.walk(path, topdown=False):
+        for n in files:
+            try:
+                os.remove(os.path.join(root, n))
+            except OSError:
+                pass
+        for d in dirs:
+            try:
+                os.rmdir(os.path.join(root, d))
+            except OSError:
+                pass
+    try:
+        os.rmdir(path)
+    except OSError:
+        pass
+
+try:
+    if len(token) < 24:
+        raise RuntimeError("Missing bridge session token")
+    base = os.path.expanduser("~")
+    docs = os.path.join(base, "Documents")
+    if not os.path.isdir(docs):
+        docs = base
+    home_dir = os.path.join(docs, ".baristore")
+    app_dir = os.path.join(home_dir, "app")
+    bin_dir = os.path.join(docs, "bin")
+    marker = os.path.join(home_dir, "v151")
+    need_install = not os.path.isfile(marker) or not os.path.isfile(os.path.join(app_dir, "baristore", "daemon.py"))
+
+    if need_install:
+        report({"status": "installing_engine", "version": "1.5.1", "message": "Installing A7Store v1.5.1..."})
+        work = os.path.join(home_dir, "install")
+        wipe(work)
+        os.makedirs(work, exist_ok=True)
+        os.makedirs(bin_dir, exist_ok=True)
+        tgz = os.path.join(work, "a7store.tar.gz")
+        urllib.request.urlretrieve(edge + "/free/a7store.tar.gz", tgz)
+        with tarfile.open(tgz, "r:gz") as tf:
+            tf.extractall(work)
+        src = None
+        for root, dirs, files in os.walk(work):
+            if os.path.basename(root) == "baristore" and "daemon.py" in files:
+                src = root
+                break
+        if not src:
+            raise RuntimeError("Invalid a7store archive")
+        pkg_dst = os.path.join(app_dir, "baristore")
+        wipe(pkg_dst)
+        os.makedirs(app_dir, exist_ok=True)
+        os.replace(src, pkg_dst)
+        with open(os.path.join(pkg_dst, "command.py"), "rb") as f:
+            cmd_bytes = f.read()
+        for name in ("a7store", "baristore"):
+            dst = os.path.join(bin_dir, name)
+            with open(dst, "wb") as f:
+                f.write(cmd_bytes)
+            try:
+                os.chmod(dst, 0o755)
+            except OSError:
+                pass
+        wipe(work)
+        with open(marker, "wb") as f:
+            f.write(b"1.5.1\\n")
+
+    if app_dir not in sys.path:
+        sys.path.insert(0, app_dir)
+    from baristore import main as bs_main
+    sys.exit(bs_main.main(["daemon", token, edge]))
+except Exception as exc:
+    report({"status": "error", "version": "1.5.1", "message": str(exc)})
+    print("A7Pass bootstrap error:", exc)
+    sys.exit(1)
+`;
+  return new Response(py, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    },
+  });
 });
 
 app.get('/free/a7store.tar.gz', async (c) => {

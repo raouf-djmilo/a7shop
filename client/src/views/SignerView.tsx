@@ -68,7 +68,8 @@ interface BridgeTaskState {
 
 interface BridgeSessionState {
   connected: boolean;
-  status: 'offline' | 'online' | 'busy' | 'needs_setup';
+  status: 'offline' | 'online' | 'busy' | 'needs_setup' | 'installing_engine' | 'error';
+  message?: string;
   version?: string;
   paired?: boolean;
   signedIn?: boolean;
@@ -196,7 +197,9 @@ export function SignerView() {
   const [a7shopRepoUrl, setA7shopRepoUrl] = useState(
     'https://a7shop-edge-worker.a7flowdzd.workers.dev/repo/a7shop.json'
   );
-  const [a7passShortcutUrl, setA7passShortcutUrl] = useState<string | null>(null);
+  const [a7passShortcutUrl, setA7passShortcutUrl] = useState<string | null>(
+    'https://www.icloud.com/shortcuts/c0c9a2f93b1045ad82422195594dc5ab'
+  );
   const [curatedRepos, setCuratedRepos] = useState<CuratedRepo[]>([]);
   const [repoUrlInput, setRepoUrlInput] = useState('');
   const [repoName, setRepoName] = useState<string | null>(null);
@@ -299,9 +302,9 @@ export function SignerView() {
   const shortcutsBounceUrl = `${edgeOrigin}/free/launch?target=shortcuts`;
   const sideStoreBounceUrl = `${edgeOrigin}/free/launch?target=sidestore`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
-  // Self-healing command: auto-installs/upgrades v1.5.1 if missing, then starts background daemon immediately
-  const daemonCmd = `test -f "$HOME/Documents/.baristore/v151" || ${freeInstallCmd}; python3 "$HOME/Documents/bin/a7store" daemon ${bridgeToken} ${edgeOrigin}`;
-  const bridgeBootstrapCmd = `${freeInstallCmd}; python3 "$HOME/Documents/bin/a7store" daemon ${bridgeToken} ${edgeOrigin}`;
+  // Zero-shell-operator pure Python command (avoids a-Shell ios_system `status 2` on ||, &&, ;)
+  const daemonCmd = `python3 -c "exec(__import__('urllib.request').request.urlopen('${edgeOrigin}/free/boot.py').read())" ${bridgeToken} ${edgeOrigin}`;
+  const bridgeBootstrapCmd = daemonCmd;
 
   const fetchBridgeState = async () => {
     if (!edgeOrigin.startsWith('https://')) return;
@@ -321,6 +324,12 @@ export function SignerView() {
         setConnectingBridge(false);
         setBridgeTimedOut(false);
         if (!a7StoreReady) markA7StoreReady(true);
+      } else if (data.status === 'installing_engine') {
+        setBridgeTimedOut(false);
+      } else if (data.status === 'error') {
+        setConnectingBridge(false);
+        setBridgeTimedOut(false);
+        if (data.message) showToast('error', data.message);
       }
 
       const task = data.task;
@@ -351,22 +360,24 @@ export function SignerView() {
 
   useEffect(() => {
     if (signerTab !== 'free') return;
-    if (!bridgeState.connected && !connectingBridge) return;
+    if (!bridgeState.connected && !connectingBridge && bridgeState.status !== 'installing_engine') {
+      return;
+    }
     const interval = window.setInterval(() => {
       void fetchBridgeState();
     }, 2500);
     return () => window.clearInterval(interval);
-  }, [signerTab, bridgeState.connected, connectingBridge, edgeOrigin]);
+  }, [signerTab, bridgeState.connected, bridgeState.status, connectingBridge, edgeOrigin]);
 
-  // Smart missing-app / timeout watchdog: if daemon hasn't reported back within 22s, surface missing-app check
+  // Smart missing-app / timeout watchdog: if daemon hasn't reported back within 25s (and isn't actively installing), surface missing-app check
   useEffect(() => {
-    if (!connectingBridge) return;
+    if (!connectingBridge || bridgeState.status === 'installing_engine') return;
     const timer = window.setTimeout(() => {
       setConnectingBridge(false);
       setBridgeTimedOut(true);
-    }, 22000);
+    }, 25000);
     return () => window.clearTimeout(timer);
-  }, [connectingBridge]);
+  }, [connectingBridge, bridgeState.status]);
 
   const sendBridgeCommand = async (payload: {
     action: 'install_url' | 'refresh_all' | 'delete' | 'ping' | 'stop';
@@ -1596,20 +1607,26 @@ export function SignerView() {
                   style={{
                     background: bridgeState.connected
                       ? 'var(--lg-success-bg)'
-                      : bridgeState.status === 'needs_setup'
-                        ? 'rgba(245, 158, 11, 0.16)'
-                        : '#0284c7',
+                      : bridgeState.status === 'error'
+                        ? 'rgba(244, 63, 94, 0.14)'
+                        : bridgeState.status === 'needs_setup'
+                          ? 'rgba(245, 158, 11, 0.16)'
+                          : '#0284c7',
                     border: bridgeState.connected
                       ? '1px solid var(--lg-success-border)'
-                      : bridgeState.status === 'needs_setup'
-                        ? '1px solid rgba(245, 158, 11, 0.4)'
-                        : 'none',
+                      : bridgeState.status === 'error'
+                        ? '1px solid rgba(244, 63, 94, 0.35)'
+                        : bridgeState.status === 'needs_setup'
+                          ? '1px solid rgba(245, 158, 11, 0.4)'
+                          : 'none',
                   }}
                 >
                   {bridgeState.connected ? (
                     <CheckCircle2 className="h-5 w-5 text-emerald-600" />
-                  ) : connectingBridge ? (
+                  ) : connectingBridge || bridgeState.status === 'installing_engine' ? (
                     <Sparkles className="h-5 w-5 text-white animate-spin" />
+                  ) : bridgeState.status === 'error' ? (
+                    <XCircle className="h-5 w-5 text-rose-500" />
                   ) : bridgeState.status === 'needs_setup' ? (
                     <AlertTriangle className="h-5 w-5 text-amber-500" />
                   ) : (
@@ -1621,11 +1638,15 @@ export function SignerView() {
                     <p className="text-[13px] font-bold leading-snug truncate">
                       {bridgeState.connected
                         ? 'Engine Connected'
-                        : connectingBridge
-                          ? 'Connecting Engine...'
-                          : bridgeState.status === 'needs_setup'
-                            ? '1-Time Setup Needed'
-                            : 'A7Pass Background Engine'}
+                        : bridgeState.status === 'installing_engine'
+                          ? 'Installing A7Store v1.5.1...'
+                          : connectingBridge
+                            ? 'Connecting Engine...'
+                            : bridgeState.status === 'error'
+                              ? 'Engine Launch Error'
+                              : bridgeState.status === 'needs_setup'
+                                ? '1-Time Setup Needed'
+                                : 'A7Pass Background Engine'}
                     </p>
                     {bridgeState.connected ? (
                       <span
@@ -1660,11 +1681,15 @@ export function SignerView() {
                   >
                     {bridgeState.connected
                       ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.1'} • Stay inside Telegram`
-                      : bridgeState.status === 'needs_setup'
-                        ? 'Finish one-time Pairing & Apple ID in A7Store'
-                        : a7StoreReady
-                          ? 'Tap Connect Engine to install apps silently in-app'
-                          : '3-tap setup once • Silent background installs'}
+                      : bridgeState.status === 'installing_engine'
+                        ? bridgeState.message || 'Downloading & activating A7Store v1.5.1...'
+                        : bridgeState.status === 'error'
+                          ? bridgeState.message || 'Could not start A7Store daemon.'
+                          : bridgeState.status === 'needs_setup'
+                            ? 'Finish one-time Pairing & Apple ID in A7Store'
+                            : a7StoreReady
+                              ? 'Tap Connect Engine to install apps silently in-app'
+                              : '3-tap setup once • Silent background installs'}
                   </p>
                 </div>
               </div>
@@ -1736,7 +1761,21 @@ export function SignerView() {
               </div>
             </div>
 
-            {/* Missing App / Shortcut Not Detected Diagnostic (triggers if no heartbeat after 22s) */}
+            {/* Explicit Bootstrap / Daemon Error Box (immediate feedback from boot.py) */}
+            {!bridgeState.connected && bridgeState.status === 'error' && bridgeState.message && (
+              <div
+                className="rounded-[14px] p-3 flex items-start gap-2 text-[11.5px]"
+                style={{
+                  background: 'rgba(244, 63, 94, 0.14)',
+                  border: '1px solid rgba(244, 63, 94, 0.35)',
+                }}
+              >
+                <XCircle className="h-4 w-4 text-rose-500 shrink-0 mt-0.5" />
+                <p className="leading-snug break-words min-w-0 flex-1">{bridgeState.message}</p>
+              </div>
+            )}
+
+            {/* Missing App / Shortcut Not Detected Diagnostic (triggers if no heartbeat after 25s) */}
             {!bridgeState.connected && !connectingBridge && bridgeTimedOut && (
               <div
                 className="rounded-[16px] p-3 space-y-2.5 text-[11.5px]"
