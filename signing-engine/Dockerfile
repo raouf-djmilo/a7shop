@@ -1,7 +1,7 @@
 # ==============================================================================
 # Stage 1: Compile Rust Signing Engine (release, LTO, stripped)
 # ==============================================================================
-FROM rust:1.85-slim-bookworm AS rust-builder
+FROM rust:slim-bookworm AS rust-builder
 
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends pkg-config ca-certificates \
@@ -21,12 +21,13 @@ RUN touch src/main.rs && cargo build --release
 FROM debian:bookworm-slim AS zsign-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git g++ make libssl-dev zlib1g-dev ca-certificates \
+      git build-essential pkg-config libssl-dev ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
 RUN git clone --depth 1 https://github.com/zhlynn/zsign.git . \
-    && g++ *.cpp common/*.cpp -lcrypto -lz -O3 -std=c++11 -o /usr/local/bin/zsign \
+    && make -C build/linux -j"$(nproc)" \
+    && cp /src/bin/zsign /usr/local/bin/zsign \
     && strip /usr/local/bin/zsign
 
 # ==============================================================================
