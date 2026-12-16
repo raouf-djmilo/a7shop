@@ -302,8 +302,8 @@ export function SignerView() {
   const shortcutsBounceUrl = `${edgeOrigin}/free/launch?target=shortcuts`;
   const sideStoreBounceUrl = `${edgeOrigin}/free/launch?target=sidestore`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
-  // Zero-shell-operator pure Python command (avoids a-Shell ios_system `status 2` on ||, &&, ;)
-  const daemonCmd = `python3 -c "exec(__import__('urllib.request').request.urlopen('${edgeOrigin}/free/boot.py').read())" ${bridgeToken} ${edgeOrigin}`;
+  // Zero-quote, zero-argv command: token & edge URL are embedded directly inside `/free/boot/:token`
+  const daemonCmd = `curl -fsSL ${edgeOrigin}/free/boot/${bridgeToken} | python3`;
   const bridgeBootstrapCmd = daemonCmd;
 
   const fetchBridgeState = async () => {

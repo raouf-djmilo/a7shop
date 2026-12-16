@@ -1283,30 +1283,34 @@ app.get('/free/launch', (c) => {
   );
 });
 
-app.get('/free/boot.py', (c) => {
-  const defaultBase = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
-  // Zero-shell-operator pure Python bootstrapper (avoids a-Shell ios_system `status 2` on ||, &&, ;)
-  const py = `import json, os, sys, tarfile, urllib.request
+function buildBootPythonScript(token: string, edgeBase: string): string {
+  return `import json, os, sys, tarfile, time, urllib.request
 
-token = sys.argv[1].strip() if len(sys.argv) > 1 else ""
-edge = (sys.argv[2].strip() if len(sys.argv) > 2 else ${JSON.stringify(defaultBase)}).rstrip("/")
+token = ${JSON.stringify(token)} or (sys.argv[1].strip() if len(sys.argv) > 1 else "")
+edge = (${JSON.stringify(edgeBase)} or (sys.argv[2].strip() if len(sys.argv) > 2 else "")).rstrip("/")
 state_url = edge + "/bridge/session/" + token + "/state"
 
 def report(payload):
     if len(token) < 24:
         return
-    try:
-        req = urllib.request.Request(
-            state_url,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json", "User-Agent": "A7Store-Boot/1.5.1"},
-            method="POST",
-        )
-        urllib.request.urlopen(req, timeout=8).read()
-    except Exception:
-        pass
+    data = json.dumps(payload).encode("utf-8")
+    for wait in (1.2, 0):
+        try:
+            req = urllib.request.Request(
+                state_url,
+                data=data,
+                headers={"Content-Type": "application/json", "User-Agent": "A7Store-Boot/1.5.1"},
+                method="POST",
+            )
+            urllib.request.urlopen(req, timeout=8).read()
+            return
+        except Exception:
+            if wait:
+                time.sleep(wait)
 
 def wipe(path):
+    if not os.path.exists(path):
+        return
     for root, dirs, files in os.walk(path, topdown=False):
         for n in files:
             try:
@@ -1326,6 +1330,7 @@ def wipe(path):
 try:
     if len(token) < 24:
         raise RuntimeError("Missing bridge session token")
+    report({"status": "installing_engine", "version": "1.5.1", "message": "Waking A7Store engine on iPhone..."})
     base = os.path.expanduser("~")
     docs = os.path.join(base, "Documents")
     if not os.path.isdir(docs):
@@ -1343,7 +1348,14 @@ try:
         os.makedirs(work, exist_ok=True)
         os.makedirs(bin_dir, exist_ok=True)
         tgz = os.path.join(work, "a7store.tar.gz")
-        urllib.request.urlretrieve(edge + "/free/a7store.tar.gz", tgz)
+        for wait in (1.2, 0):
+            try:
+                urllib.request.urlretrieve(edge + "/free/a7store.tar.gz", tgz)
+                break
+            except Exception:
+                if not wait:
+                    raise
+                time.sleep(wait)
         with tarfile.open(tgz, "r:gz") as tf:
             tf.extractall(work)
         src = None
@@ -1374,13 +1386,38 @@ try:
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
     from baristore import main as bs_main
-    sys.exit(bs_main.main(["daemon", token, edge]))
+    rc = bs_main.main(["daemon", token, edge])
+    if rc:
+        report({"status": "error", "version": "1.5.1", "message": "Daemon exited with code " + str(rc)})
+    sys.exit(rc or 0)
 except Exception as exc:
     report({"status": "error", "version": "1.5.1", "message": str(exc)})
     print("A7Pass bootstrap error:", exc)
     sys.exit(1)
 `;
-  return new Response(py, {
+}
+
+app.get('/free/boot/:token', (c) => {
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.text('Invalid session token', 400);
+  }
+  const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+  return new Response(buildBootPythonScript(token, base), {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
+app.get('/free/boot.py', (c) => {
+  const defaultBase = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+  const queryToken = String(c.req.query('token') || '').trim();
+  const safeToken = BRIDGE_TOKEN_REGEX.test(queryToken) ? queryToken : '';
+  return new Response(buildBootPythonScript(safeToken, defaultBase), {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
