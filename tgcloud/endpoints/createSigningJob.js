@@ -13,7 +13,7 @@ import { KV_KEYS, getSetting, parseSafeHttpsUrl, signHmacSha256 } from '../lib/c
 import { createSigningJob, upsertUser } from '../lib/db-helpers.js';
 import { requireTgUser, serializeSigningJob } from '../lib/serializers.js';
 
-const MAX_IPA_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_IPA_BYTES = 200 * 1024 * 1024;
 const VALID_CERT_SOURCES = new Set(['byoc', 'vault', 'managed_basic', 'managed_vip']);
 
 export default async function (input, ctx) {
@@ -48,7 +48,7 @@ export default async function (input, ctx) {
     throw new EndpointError('Filename must end with .ipa', { code: 'INVALID_IPA' });
   }
   if (!sourceIpaUrl && (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0 || fileSizeBytes > MAX_IPA_BYTES)) {
-    throw new EndpointError('IPA file size must be between 1 byte and 2 GB.', {
+    throw new EndpointError('IPA file size must be between 1 byte and 200 MB.', {
       code: 'INVALID_FILE_SIZE',
     });
   }

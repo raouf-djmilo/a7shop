@@ -28,7 +28,7 @@ function resolvePublicBaseUrl(envUrl: string | undefined, requestUrl: string): s
 }
 
 // ---------------------------------------------------------------------------
-// Health check
+// Health check & Silent Signing Engine Pre-Warm (`/engine/ping`)
 // ---------------------------------------------------------------------------
 app.get('/health', (c) => {
   return c.json({
@@ -36,6 +36,57 @@ app.get('/health', (c) => {
     service: 'a7shop-edge-worker',
     timestamp: new Date().toISOString(),
   });
+});
+
+app.options('/engine/ping', (c) => {
+  const originHeader = c.req.header('Origin');
+  const origin =
+    originHeader && ALLOWED_UPLOAD_ORIGINS.has(originHeader)
+      ? originHeader
+      : 'https://app9236479976.tgcloud.ai';
+  return new Response(null, {
+    status: 204,
+    headers: {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Access-Control-Allow-Headers': '*',
+      'Access-Control-Max-Age': '3600',
+      Vary: 'Origin',
+    },
+  });
+});
+
+app.get('/engine/ping', (c) => {
+  const originHeader = c.req.header('Origin');
+  const origin =
+    originHeader && ALLOWED_UPLOAD_ORIGINS.has(originHeader)
+      ? originHeader
+      : 'https://app9236479976.tgcloud.ai';
+  const engineBase = c.env.SIGNING_ENGINE_URL?.trim().replace(/\/+$/, '');
+
+  if (engineBase && engineBase.startsWith('https://')) {
+    c.executionCtx.waitUntil(
+      fetch(`${engineBase}/health`, {
+        method: 'GET',
+        headers: { 'User-Agent': 'A7SHOP-Edge-Prewarm/1.0' },
+      }).catch(() => {})
+    );
+  }
+
+  return c.json(
+    {
+      ok: true,
+      warming: Boolean(engineBase),
+      timestamp: new Date().toISOString(),
+    },
+    200,
+    {
+      'Access-Control-Allow-Origin': origin,
+      'Access-Control-Allow-Methods': 'GET, OPTIONS',
+      'Cache-Control': 'no-store',
+      Vary: 'Origin',
+    }
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -584,6 +635,34 @@ app.get('/internal/udid/claim/:nonce', async (c) => {
   // One-time claim: delete immediately after redemption
   c.executionCtx.waitUntil(c.env.A7_BUCKET.delete(key));
   return c.json(data);
+});
+
+app.get('/internal/jobs/status/:jobUuid', async (c) => {
+  const jobUuid = c.req.param('jobUuid');
+  if (!UUID_REGEX.test(jobUuid)) {
+    return c.json({ error: 'Invalid jobUuid' }, 400);
+  }
+
+  const ts = c.req.header('X-A7-Timestamp');
+  const sig = c.req.header('X-A7-Signature');
+  const auth = await verifyInternalRequest(
+    c.env.HMAC_SECRET,
+    ts,
+    sig,
+    `jobstatus:${jobUuid}`
+  );
+  if (!auth.ok) {
+    return c.json({ error: auth.reason || 'Unauthorized' }, 401);
+  }
+
+  const key = `jobs/status/${jobUuid}.json`;
+  const obj = await c.env.A7_BUCKET.get(key);
+  if (!obj) {
+    return c.json({ found: false }, 200, { 'Cache-Control': 'no-store' });
+  }
+
+  const record = await obj.json<Record<string, unknown>>();
+  return c.json({ found: true, ...record }, 200, { 'Cache-Control': 'no-store' });
 });
 
 app.post('/internal/udid/consume-latest', async (c) => {

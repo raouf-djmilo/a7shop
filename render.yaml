@@ -14,7 +14,9 @@ services:
       - key: EDGE_PUBLIC_BASE_URL
         value: https://a7shop-edge-worker.a7flowdzd.workers.dev
       - key: MAX_CONCURRENT_JOBS
-        value: "2"
+        value: "1"
+      - key: MAX_IPA_MB
+        value: "200"
       - key: HMAC_SECRET
         sync: false
       - key: R2_ACCESS_KEY_ID

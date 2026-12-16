@@ -19,6 +19,7 @@ bucket_name = "a7shop-ipas"
 PUBLIC_BASE_URL = "https://edge.a7shop.dev"
 R2_BUCKET_NAME = "a7shop-ipas"
 MINI_APP_BOT_USERNAME = "A7Pass_bot"
+SIGNING_ENGINE_URL = "https://a7shop-signing-engine.onrender.com"
 
 # Secrets (provision via `npx wrangler secret put <NAME>` — NEVER commit values):
 # - HMAC_SECRET              (must match tgcloud KV `config:hmac_secret` & signing-engine `HMAC_SECRET`)

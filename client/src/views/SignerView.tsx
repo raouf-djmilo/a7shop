@@ -48,6 +48,8 @@ import { callServerless, ServerlessEndpointError } from '../lib/serverlessClient
 import { bindTelegramBackButton, haptics, openExternalSafariLink } from '../lib/telegram';
 import { useAppStore } from '../store/useAppStore';
 
+const MAX_CLOUD_IPA_BYTES = 200 * 1024 * 1024;
+
 function formatBytes(bytes: number): string {
   if (!bytes) return 'Cloud Stream';
   const mb = bytes / (1024 * 1024);
@@ -155,6 +157,9 @@ export function SignerView() {
   const [customIconFile, setCustomIconFile] = useState<File | null>(null);
   const [signing, setSigning] = useState(false);
   const [uploadPct, setUploadPct] = useState<number | null>(null);
+  const [slowEngineHint, setSlowEngineHint] = useState(false);
+  const lastPrewarmAtRef = useRef<number>(0);
+  const prevJobStatusRef = useRef<Map<string, string>>(new Map());
 
   // OCSP & Provisioning Inspector state
   const [ocspSource, setOcspSource] = useState<'vault' | 'file'>(hasVaultCert ? 'vault' : 'file');
@@ -238,6 +243,64 @@ export function SignerView() {
     () => a7shopRepoUrl.replace(/\/repo\/a7shop\.json$/i, ''),
     [a7shopRepoUrl]
   );
+
+  // Silent Render Free pre-warm ping when entering Cloud OTA (throttled to once per 8 min)
+  useEffect(() => {
+    if (signerTab !== 'cloud' || !edgeOrigin.startsWith('https://')) return;
+    const now = Date.now();
+    if (now - lastPrewarmAtRef.current < 8 * 60 * 1000) return;
+    lastPrewarmAtRef.current = now;
+    fetch(`${edgeOrigin}/engine/ping`, { method: 'GET' }).catch(() => {});
+  }, [signerTab, edgeOrigin]);
+
+  // Show a friendly cold-start notice if signing dispatch or OCSP takes > 5 seconds
+  useEffect(() => {
+    if (!signing && !ocspLoading) {
+      setSlowEngineHint(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowEngineHint(true), 5000);
+    return () => window.clearTimeout(timer);
+  }, [signing, ocspLoading]);
+
+  // Poll every 3s while any Cloud OTA signing job is in-flight (`signing` or `queued`)
+  const hasActiveSigningJobs = useMemo(
+    () => signingJobs.some((j) => j.status === 'signing' || j.status === 'queued'),
+    [signingJobs]
+  );
+
+  useEffect(() => {
+    if (!hasActiveSigningJobs) return;
+    const interval = window.setInterval(() => {
+      void refreshSigningJobs();
+    }, 3000);
+    return () => window.clearInterval(interval);
+  }, [hasActiveSigningJobs, refreshSigningJobs]);
+
+  // Notify with haptic + toast the moment an async job flips to `ready` or `failed`
+  useEffect(() => {
+    const prev = prevJobStatusRef.current;
+    for (const job of signingJobs) {
+      const prior = prev.get(job.jobUuid);
+      if (prior === 'signing' || prior === 'queued') {
+        if (job.status === 'ready') {
+          haptics.notify('success');
+          showToast(
+            'success',
+            `${job.customAppName || job.originalFilename} is signed & ready! Tap Install OTA.`
+          );
+        } else if (job.status === 'failed') {
+          haptics.notify('error');
+          showToast('error', job.errorMessage || 'Cloud signing failed.');
+        }
+      }
+    }
+    const next = new Map<string, string>();
+    for (const job of signingJobs) {
+      next.set(job.jobUuid, job.status);
+    }
+    prevJobStatusRef.current = next;
+  }, [signingJobs, showToast]);
   const freeLoopbackUrl = `${edgeOrigin}/free/loopback.yaml`;
   const freeInstallCmd = `curl -fsSL ${edgeOrigin}/free/install.sh | sh`;
 
@@ -297,6 +360,14 @@ export function SignerView() {
   const handleSelectIpaFile = async (file: File) => {
     if (!file.name.toLowerCase().endsWith('.ipa')) {
       showToast('error', 'Please select a valid .ipa package.');
+      return;
+    }
+    if (file.size > MAX_CLOUD_IPA_BYTES) {
+      haptics.notify('warning');
+      showToast(
+        'error',
+        'File exceeds current 200 MB Cloud OTA limit. Choose a smaller .ipa or use Free (No PC) mode.'
+      );
       return;
     }
     haptics.impact('light');
@@ -437,10 +508,17 @@ export function SignerView() {
           p12Password: resolvedCertSource === 'byoc' ? p12Password : undefined,
         });
         await refreshSigningJobs();
-        showToast(
-          'success',
-          `${triggered.job.customAppName || triggered.job.originalFilename} is signed & ready to install!`
-        );
+        if (triggered.async || triggered.job.status === 'signing') {
+          showToast(
+            'info',
+            `Signing ${triggered.job.customAppName || triggered.job.originalFilename} in the cloud — Install button will appear automatically.`
+          );
+        } else {
+          showToast(
+            'success',
+            `${triggered.job.customAppName || triggered.job.originalFilename} is signed & ready to install!`
+          );
+        }
       } catch (triggerErr) {
         await refreshSigningJobs();
         showToast(
@@ -1419,7 +1497,7 @@ export function SignerView() {
           <div>
             <h2 className="text-[17px] font-bold tracking-tight">Install iOS App</h2>
             <p className="text-[12px]" style={{ color: 'var(--lg-text-secondary)' }}>
-              Fast Over-The-Air Install • Up to 2 GB
+              Fast OTA • Up to 200 MB
             </p>
           </div>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400/15 border border-emerald-300/35 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-400 shrink-0">
@@ -1805,6 +1883,15 @@ export function SignerView() {
                 </>
               )}
             </motion.button>
+
+            {signing && slowEngineHint && (
+              <p
+                className="text-center text-[11.5px] font-medium"
+                style={{ color: 'var(--lg-text-secondary)' }}
+              >
+                Waking cloud engine (~20–30s on first run)...
+              </p>
+            )}
           </div>
         )}
         </LiquidGlassCard>
@@ -1853,19 +1940,42 @@ export function SignerView() {
                     <Download className="h-3.5 w-3.5" />
                     <span>Install OTA</span>
                   </motion.button>
-                ) : (
+                ) : job.status === 'signing' || job.status === 'queued' ? (
                   <span
-                    className="shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
+                    className="shrink-0 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
                     style={{
                       background: 'var(--lg-btn-sec-bg)',
                       border: '1px solid var(--lg-btn-sec-border)',
                       color: 'var(--lg-accent)',
                     }}
                   >
+                    <Sparkles className="h-3 w-3 animate-spin" />
+                    <span>Signing...</span>
+                  </span>
+                ) : (
+                  <span
+                    className="shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold uppercase"
+                    style={{
+                      background:
+                        job.status === 'failed'
+                          ? 'rgba(244, 63, 94, 0.14)'
+                          : 'var(--lg-btn-sec-bg)',
+                      border:
+                        job.status === 'failed'
+                          ? '1px solid rgba(244, 63, 94, 0.35)'
+                          : '1px solid var(--lg-btn-sec-border)',
+                      color: job.status === 'failed' ? '#e11d48' : 'var(--lg-accent)',
+                    }}
+                  >
                     {job.status}
                   </span>
                 )}
               </div>
+              {job.status === 'failed' && job.errorMessage && (
+                <p className="mt-2 text-[11.5px] text-rose-500 leading-snug break-words">
+                  {job.errorMessage}
+                </p>
+              )}
             </LiquidGlassCard>
           ))
         )}
@@ -2007,6 +2117,15 @@ export function SignerView() {
                       ? `Verify "${activeVaultCert.label}" with Apple OCSP`
                       : 'No Saved Certificate'}
                 </motion.button>
+              )}
+
+              {ocspLoading && slowEngineHint && (
+                <p
+                  className="text-center text-[11.5px] font-medium"
+                  style={{ color: 'var(--lg-text-secondary)' }}
+                >
+                  Waking cloud engine (~20–30s on first run)...
+                </p>
               )}
 
               {ocspResult && (

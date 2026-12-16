@@ -74,11 +74,11 @@ export default async function (input, ctx) {
     );
   }
 
-  await db
+  const [signingRow] = await db
     .update(signingJobs)
-    .set({ status: 'signing' })
+    .set({ status: 'signing', errorMessage: null })
     .where(eq(signingJobs.id, job.id))
-    .run();
+    .returning();
 
   const enginePayload = {
     jobUuid: job.jobUuid,
@@ -120,7 +120,7 @@ export default async function (input, ctx) {
 
     await db
       .update(signingJobs)
-      .set({ status: 'failed', errorMessage: errMsg })
+      .set({ status: 'failed', errorMessage: errMsg, completedAt: new Date() })
       .where(eq(signingJobs.id, job.id))
       .run();
 
@@ -128,6 +128,15 @@ export default async function (input, ctx) {
   }
 
   const signed = await res.json();
+
+  // Async 202 Accepted mode (Render Free 0.1 vCPU protection): engine writes final status to R2
+  if (res.status === 202 || signed?.accepted === true || signed?.status === 'signing') {
+    return {
+      job: serializeSigningJob(signingRow),
+      async: true,
+    };
+  }
+
   const [updated] = await db
     .update(signingJobs)
     .set({
@@ -143,5 +152,6 @@ export default async function (input, ctx) {
 
   return {
     job: serializeSigningJob(updated),
+    async: false,
   };
 }

@@ -10,6 +10,7 @@ export interface EdgeEnv extends Env {
 
   UDID_CALLBACK_WEBHOOK_URL?: string;
   PROFILE_SIGNER_URL?: string; // Optional CMS/PKCS#7 profile signer URL (e.g. Rust /v1/profile/sign)
+  SIGNING_ENGINE_URL?: string; // Rust signing engine base URL (for silent /engine/ping wake-up)
   PAYPAL_CLIENT_ID?: string;
   PAYPAL_CLIENT_SECRET?: string;
   PAYPAL_WEBHOOK_ID?: string;

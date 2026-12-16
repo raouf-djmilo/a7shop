@@ -128,7 +128,7 @@ export interface EndpointContracts {
   };
   triggerSigningJob: {
     input: { jobUuid: string; p12Password?: string };
-    output: { job: SigningJob };
+    output: { job: SigningJob; async?: boolean };
   };
   getRepos: {
     input: Record<string, never>;

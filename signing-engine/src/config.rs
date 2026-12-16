@@ -15,6 +15,7 @@ pub struct AppConfig {
     pub profile_key_path: Option<String>,
     pub profile_chain_path: Option<String>,
     pub max_concurrent_jobs: usize,
+    pub max_ipa_bytes: u64,
 }
 
 impl AppConfig {
@@ -57,11 +58,19 @@ impl AppConfig {
                 "Missing required environment variable: R2_ENDPOINT or R2_ACCOUNT_ID".to_string()
             })?;
 
+        // Default to 1 concurrent zsign job for 512MB RAM safety (tunable via MAX_CONCURRENT_JOBS)
         let max_concurrent_jobs = env::var("MAX_CONCURRENT_JOBS")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(4)
+            .unwrap_or(1)
             .clamp(1, 32);
+
+        let max_ipa_mb = env::var("MAX_IPA_MB")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(200)
+            .clamp(20, 2048);
+        let max_ipa_bytes = max_ipa_mb * 1024 * 1024;
 
         Ok(Self {
             bind_addr,
@@ -85,6 +94,7 @@ impl AppConfig {
                 .ok()
                 .filter(|v| !v.trim().is_empty()),
             max_concurrent_jobs,
+            max_ipa_bytes,
         })
     }
 }
