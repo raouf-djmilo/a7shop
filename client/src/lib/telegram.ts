@@ -210,10 +210,17 @@ export function openTelegramInvoice(invoiceUrl: string): Promise<'paid' | 'cance
 }
 
 /**
- * Open an external URL (e.g., iOS Safari `.mobileconfig` UDID profile or OTA install page).
- * Uses `openLink` so iOS opens Safari directly instead of the in-app WebView.
+ * Open an external URL (e.g., iOS Safari `.mobileconfig` UDID profile, OTA install page,
+ * or custom iOS app schemes such as `ashellmini://` and `sidestore://`).
+ * Telegram's `WebApp.openLink` only accepts `http://` and `https://` URLs and silently
+ * rejects custom URL schemes, so custom schemes hand off directly via `window.location.href`.
  */
 export function openExternalSafariLink(url: string): void {
+  const isHttp = /^https?:\/\//i.test(url);
+  if (!isHttp) {
+    window.location.href = url;
+    return;
+  }
   const wa = getTelegramWebApp();
   if (wa?.openLink) {
     wa.openLink(url, { try_instant_view: false });
