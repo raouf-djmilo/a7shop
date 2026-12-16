@@ -1,0 +1,29 @@
+# Telegram Serverless CLI local state & credentials
+.tgcloud/
+
+# Dependencies
+node_modules/
+client/node_modules/
+edge-worker/node_modules/
+
+# Build outputs
+client/dist/
+edge-worker/.wrangler/
+edge-worker/dist/
+signing-engine/target/
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+.dev.vars
+edge-worker/.dev.vars
+*.p12
+*.mobileprovision
+*.ipa
+a7store/a7store.tar.gz
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,19 @@
+{
+  "name": "a7shop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A7SHOP — Hybrid iOS Developer App Signing Utility & Automated Digital Products Marketplace on Telegram Serverless",
+  "scripts": {
+    "client:dev": "npm --prefix client run dev",
+    "client:build": "npm --prefix client run build",
+    "tg:login": "npx tgcloud login",
+    "tg:push": "npx tgcloud push",
+    "tg:migrate": "npx tgcloud migrate",
+    "tg:status": "npx tgcloud status",
+    "worker:dev": "npm --prefix edge-worker run dev",
+    "worker:deploy": "npm --prefix edge-worker run deploy"
+  },
+  "devDependencies": {
+    "@tgcloud/cli": "^0.3.0"
+  }
+}

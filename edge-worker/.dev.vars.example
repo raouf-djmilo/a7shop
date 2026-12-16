@@ -1,0 +1,10 @@
+# Copy to `.dev.vars` for local `wrangler dev` (never commit `.dev.vars`)
+HMAC_SECRET=replace-with-64-hex-chars-matching-tgcloud-and-rust
+R2_ACCOUNT_ID=your-cloudflare-account-id
+R2_ACCESS_KEY_ID=your-r2-access-key-id
+R2_SECRET_ACCESS_KEY=your-r2-secret-access-key
+UDID_CALLBACK_WEBHOOK_URL=
+PAYPAL_CLIENT_ID=
+PAYPAL_CLIENT_SECRET=
+PAYPAL_WEBHOOK_ID=
+PAYPAL_FORWARD_URL=

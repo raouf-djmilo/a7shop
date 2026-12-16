@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: a7shop-signing-engine
+    runtime: docker
+    rootDir: signing-engine
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: R2_ACCOUNT_ID
+        value: 9d53bee504bc113989428ef1a74457f4
+      - key: R2_BUCKET
+        value: a7shop-ipas
+      - key: EDGE_PUBLIC_BASE_URL
+        value: https://a7shop-edge-worker.a7flowdzd.workers.dev
+      - key: MAX_CONCURRENT_JOBS
+        value: "2"
+      - key: HMAC_SECRET
+        sync: false
+      - key: R2_ACCESS_KEY_ID
+        sync: false
+      - key: R2_SECRET_ACCESS_KEY
+        sync: false

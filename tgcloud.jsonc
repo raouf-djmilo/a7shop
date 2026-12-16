@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/@tgcloud/cli/schema/tgcloud.json",
+
+  // Mini App static build hosted natively at https://app<app_id>.tgcloud.ai/
+  // Always run `npm run client:build` before `npx tgcloud push`.
+  "static": {
+    "source": "client/dist",
+    "spa": true,
+    "immutable": [
+      "/assets/*"
+    ]
+  },
+
+  // Background cron schedules (UTC) mapped to `tgcloud/tasks/<task>.js`
+  "schedules": {
+    "cleanup-expired-r2": {
+      "task": "cleanup_r2",
+      "cron": "0 * * * *"
+    },
+    "check-udid-activations": {
+      "task": "check_udid_certs",
+      "cron": "*/30 * * * *"
+    }
+  }
+}

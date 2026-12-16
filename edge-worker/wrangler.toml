@@ -1,0 +1,32 @@
+name = "a7shop-edge-worker"
+main = "src/index.ts"
+compatibility_date = "2026-12-15"
+workers_dev = true
+
+[observability]
+enabled = true
+head_sampling_rate = 1
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+
+[[r2_buckets]]
+binding = "A7_BUCKET"
+bucket_name = "a7shop-ipas"
+
+[vars]
+PUBLIC_BASE_URL = "https://edge.a7shop.dev"
+R2_BUCKET_NAME = "a7shop-ipas"
+MINI_APP_BOT_USERNAME = "A7Pass_bot"
+
+# Secrets (provision via `npx wrangler secret put <NAME>` — NEVER commit values):
+# - HMAC_SECRET              (must match tgcloud KV `config:hmac_secret` & signing-engine `HMAC_SECRET`)
+# - R2_ACCOUNT_ID            (Cloudflare Account ID for S3v4 presigned URLs)
+# - R2_ACCESS_KEY_ID         (Cloudflare R2 API Token Access Key ID)
+# - R2_SECRET_ACCESS_KEY     (Cloudflare R2 API Token Secret Access Key)
+# - UDID_CALLBACK_WEBHOOK_URL (optional HMAC-protected receiver URL)
+# - PAYPAL_WEBHOOK_ID        (optional — for PayPal webhook verification)
+# - PAYPAL_CLIENT_ID         (optional — for PayPal REST API v2)
+# - PAYPAL_CLIENT_SECRET     (optional — for PayPal REST API v2)
+# - PAYPAL_FORWARD_URL       (optional — backend webhook receiver)
