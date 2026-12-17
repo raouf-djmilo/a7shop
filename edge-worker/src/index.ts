@@ -1252,7 +1252,7 @@ tun:
 });
 
 app.get('/free/version.txt', () => {
-  return new Response('VERSION = "1.5.5"\n', {
+  return new Response('VERSION = "1.5.6"\n', {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1698,7 +1698,8 @@ app.get('/free/launch', (c) => {
 function buildBootPythonScript(
   token: string,
   edgeBase: string,
-  initialCmd: Record<string, unknown> | null = null
+  initialCmd: Record<string, unknown> | null = null,
+  setupOnly = false
 ): string {
   return `import json, os, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
@@ -1707,6 +1708,7 @@ token = ${JSON.stringify(token)} or (sys.argv[1].strip() if len(sys.argv) > 1 el
 edge = (${JSON.stringify(edgeBase)} or (sys.argv[2].strip() if len(sys.argv) > 2 else "")).rstrip("/")
 state_url = edge + "/bridge/session/" + token + "/state"
 EMBEDDED_CMD = ${JSON.stringify(initialCmd)}
+SETUP_ONLY = ${setupOnly ? 'True' : 'False'}
 
 def tick(pct, text):
     if os.environ.get("TERM_PROGRAM") != "a-Shell":
@@ -1764,13 +1766,13 @@ try:
     home_dir = os.path.join(docs, ".baristore")
     app_dir = os.path.join(home_dir, "app")
     bin_dir = os.path.join(docs, "bin")
-    marker = os.path.join(home_dir, "v155")
+    marker = os.path.join(home_dir, "v156")
     need_install = not os.path.isfile(marker) or not os.path.isfile(os.path.join(app_dir, "baristore", "daemon.py"))
 
     boot_pct = 2
     if need_install:
-        tick(5, "Downloading A7Store v1.5.5...")
-        report({"status": "installing_engine", "version": "1.5.5", "message": "Downloading A7Store v1.5.5..."})
+        tick(5, "Downloading A7Store v1.5.6...")
+        report({"status": "installing_engine", "version": "1.5.6", "message": "Downloading A7Store v1.5.6..."})
         work = os.path.join(home_dir, "install")
         wipe(work)
         os.makedirs(work, exist_ok=True)
@@ -1795,7 +1797,7 @@ try:
                 if not wait:
                     raise
                 time.sleep(wait)
-        tick(15, "Installing A7Store v1.5.5...")
+        tick(15, "Installing A7Store v1.5.6...")
         with tarfile.open(tgz, "r:gz") as tf:
             tf.extractall(work)
         src = None
@@ -1821,11 +1823,26 @@ try:
                 pass
         wipe(work)
         with open(marker, "wb") as f:
-            f.write(b"1.5.5\\n")
+            f.write(b"1.5.6\\n")
         boot_pct = 24
         tick(24, "Starting A7Pass...")
     else:
         tick(2, "Starting A7Pass...")
+
+    if SETUP_ONLY:
+        try:
+            subprocess.run(["pbcopy"], input=b"a7store", capture_output=True, timeout=2)
+        except Exception:
+            pass
+        try:
+            subprocess.run(["progress", "100000/100000", "Paste", "a7store", "in", "a-Shell", "mini"], capture_output=True, timeout=2)
+        except Exception:
+            pass
+        try:
+            subprocess.run(["openurl", "ashellmini://"], capture_output=True, timeout=2)
+        except Exception:
+            pass
+        sys.exit(0)
 
     os.environ["A7PASS_BOOT_PCT"] = str(boot_pct)
     if EMBEDDED_CMD:
@@ -1836,15 +1853,15 @@ try:
     from baristore import main as bs_main
     rc = bs_main.main(["daemon", token, edge])
     if rc:
-        report({"status": "error", "version": "1.5.5", "message": "Runner exited with code " + str(rc)})
+        report({"status": "error", "version": "1.5.6", "message": "Runner exited with code " + str(rc)})
     sys.exit(rc or 0)
 except urllib.error.HTTPError as e:
     msg = f"HTTP {e.code} on {e.geturl()}"
-    report({"status": "error", "version": "1.5.5", "message": msg})
+    report({"status": "error", "version": "1.5.6", "message": msg})
     print("A7Pass bootstrap error:", msg)
     sys.exit(1)
 except Exception as exc:
-    report({"status": "error", "version": "1.5.5", "message": str(exc)})
+    report({"status": "error", "version": "1.5.6", "message": str(exc)})
     print("A7Pass bootstrap error:", exc)
     sys.exit(1)
 `;
@@ -1855,24 +1872,27 @@ app.get('/free/boot/:token', async (c) => {
   if (!BRIDGE_TOKEN_REGEX.test(token)) {
     return c.text('Invalid session token', 400);
   }
+  const setupOnly = c.req.query('setup') === '1';
   const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
   let initialCmd: Record<string, unknown> | null = null;
-  const cmdKey = `bridge/sessions/${token}/cmd.json`;
-  const cmdObj = await c.env.A7_BUCKET.get(cmdKey);
-  if (cmdObj) {
-    const parsed = await cmdObj.json<Record<string, unknown>>().catch(() => null);
-    const createdAt = Number(parsed?.createdAt || 0);
-    const action = String(parsed?.action || '');
-    if (
-      parsed &&
-      action !== 'answer' &&
-      (!Number.isFinite(createdAt) || createdAt <= 0 || Date.now() - createdAt <= BRIDGE_CMD_TTL_MS)
-    ) {
-      initialCmd = parsed;
-      await c.env.A7_BUCKET.delete(cmdKey);
+  if (!setupOnly) {
+    const cmdKey = `bridge/sessions/${token}/cmd.json`;
+    const cmdObj = await c.env.A7_BUCKET.get(cmdKey);
+    if (cmdObj) {
+      const parsed = await cmdObj.json<Record<string, unknown>>().catch(() => null);
+      const createdAt = Number(parsed?.createdAt || 0);
+      const action = String(parsed?.action || '');
+      if (
+        parsed &&
+        action !== 'answer' &&
+        (!Number.isFinite(createdAt) || createdAt <= 0 || Date.now() - createdAt <= BRIDGE_CMD_TTL_MS)
+      ) {
+        initialCmd = parsed;
+        await c.env.A7_BUCKET.delete(cmdKey);
+      }
     }
   }
-  return new Response(buildBootPythonScript(token, base, initialCmd), {
+  return new Response(buildBootPythonScript(token, base, initialCmd, setupOnly), {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1953,8 +1973,8 @@ fi
 if [ "$ok" = 1 ]; then
   rm -rf "$APP.old"
   [ -d "$APP" ] && mv "$APP" "$APP.old"
-  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore" "$DOCS/.baristore/v150" "$DOCS/.baristore/v151" "$DOCS/.baristore/v152" "$DOCS/.baristore/v153" "$DOCS/.baristore/v154" "$DOCS/.baristore/v155"
-  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" && touch "$DOCS/.baristore/v155" || ok=0
+  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore" "$DOCS/.baristore/v150" "$DOCS/.baristore/v151" "$DOCS/.baristore/v152" "$DOCS/.baristore/v153" "$DOCS/.baristore/v154" "$DOCS/.baristore/v155" "$DOCS/.baristore/v156"
+  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" && touch "$DOCS/.baristore/v156" || ok=0
   if [ "$ok" = 1 ]; then
     rm -rf "$APP.old"
   else
@@ -1967,7 +1987,7 @@ if [ "$ok" = 1 ]; then
   python3 "$DOCS/bin/a7store" --version
   echo ""
   echo "========================================================"
-  echo " A7Store v1.5.5 Ready! (LiveContainer Deep Patcher)"
+  echo " A7Store v1.5.6 Ready! (LiveContainer Deep Patcher)"
   echo " Return to @A7Pass_bot in Telegram."
   echo "========================================================"
 fi

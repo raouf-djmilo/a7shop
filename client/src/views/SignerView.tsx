@@ -2083,7 +2083,7 @@ export function SignerView() {
                             : enginePhase === 'error'
                               ? 'Check the error below'
                               : enginePhase === 'ready'
-                                ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.5'}`
+                                ? `${bridgeState.deviceName || 'iPhone'} • v${bridgeState.version || '1.5.6'}`
                                 : '3-tap setup required once'}
                     </p>
                   </div>
@@ -2219,19 +2219,23 @@ export function SignerView() {
                   </div>
 
                   <p className="text-[11.5px] leading-snug" style={{ color: 'var(--lg-text-secondary)' }}>
-                    Complete 1-time <strong>Device Pairing</strong> &amp; <strong>Apple ID</strong> inside A7Store, then return here and tap <strong>Verify</strong>.
+                    Tap below to connect <strong>Clash Mi</strong> &amp; open <strong>a-Shell mini</strong> with <code>a7store</code> copied. Paste &amp; press <strong>Return</strong> to finish Pairing + Apple ID once, then return here and tap <strong>Verify</strong>.
                   </p>
 
                   <button
                     type="button"
                     onClick={() => {
                       haptics.impact('medium');
-                      showToast('info', 'Launching A7Store via A7Pass Shortcut...');
-                      triggerA7PassBridge(edgeOrigin, 'a7store', 'A7Store Setup');
+                      if (navigator.clipboard?.writeText) {
+                        void navigator.clipboard.writeText('a7store');
+                      }
+                      const setupCmd = `curl -fsSL ${edgeOrigin}/free/boot/${bridgeToken}?setup=1 | python3`;
+                      showToast('info', 'Connecting Clash Mi & opening a-Shell mini...');
+                      triggerA7PassBridge(edgeOrigin, setupCmd, 'A7Store Setup');
                     }}
                     className="w-full rounded-full py-2.5 px-4 text-[12.5px] font-bold text-white bg-[#007AFF] shadow-sm transition-all active:scale-[0.985]"
                   >
-                    Launch A7Store Setup (Auto VPN)
+                    Connect VPN &amp; Open A7Store Setup
                   </button>
 
                   <div className="flex items-center justify-between gap-2 pt-0.5">

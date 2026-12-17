@@ -317,10 +317,19 @@ def main(argv, restarted=False, kept=None):
         if code == daemon_mod.NEEDS_SETUP:
             say(style(BOLD, "Complete one-time Pairing & Apple ID setup in A7Store..."))
             if shortcut:
+                ashell.copy("a7store")
+                ashell.progress(100, 100, "Paste a7store in a-Shell mini")
                 ashell._run(["openurl", "ashellmini://"], timeout=1.5)
                 return 0
             return serve(running, restarted, {} if kept is None else kept, skip_welcome=True)
         return code
+    if command == "setup":
+        ashell.copy("a7store")
+        if shortcut:
+            ashell.progress(100, 100, "Opening a-Shell mini...")
+            ashell._run(["openurl", "ashellmini://"], timeout=1.5)
+            return 0
+        return serve(running, restarted, {} if kept is None else kept, skip_welcome=True)
     if command == "install":
         url = argv[1].strip()
         if not url.startswith(("https://", "http://")):
@@ -355,6 +364,12 @@ def main(argv, restarted=False, kept=None):
     if there and not restarted:
         say(style(BOLD, "A7Store is already running."))
         show_page(there.url())
+        return 0
+    if shortcut:
+        # Never block Shortcuts' background Execute Long Command with an infinite web server loop!
+        ashell.copy("a7store")
+        ashell.progress(100, 100, "Paste a7store in a-Shell mini")
+        ashell._run(["openurl", "ashellmini://"], timeout=1.5)
         return 0
     return serve(running, restarted, {} if kept is None else kept, skip_welcome=shortcut)
 
