@@ -8,6 +8,7 @@ edge-worker/node_modules/
 
 # Build outputs
 client/dist/
+dist-context/
 edge-worker/.wrangler/
 edge-worker/dist/
 signing-engine/target/

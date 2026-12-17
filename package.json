@@ -11,7 +11,9 @@
     "tg:migrate": "npx tgcloud migrate",
     "tg:status": "npx tgcloud status",
     "worker:dev": "npm --prefix edge-worker run dev",
-    "worker:deploy": "npm --prefix edge-worker run deploy"
+    "worker:deploy": "npm --prefix edge-worker run deploy",
+    "pack:aistudio": "node scripts/pack-ai-studio.mjs",
+    "verify:all": "npm --prefix edge-worker run typecheck && npm --prefix client run build"
   },
   "devDependencies": {
     "@tgcloud/cli": "^0.3.0"

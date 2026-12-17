@@ -1701,7 +1701,7 @@ function buildBootPythonScript(
   initialCmd: Record<string, unknown> | null = null,
   setupOnly = false
 ): string {
-  return `import json, os, subprocess, sys, tarfile, time, urllib.error, urllib.request
+  return `import json, os, shutil, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
 UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 token = ${JSON.stringify(token)} or (sys.argv[1].strip() if len(sys.argv) > 1 else "")
@@ -1779,7 +1779,7 @@ try:
         os.makedirs(bin_dir, exist_ok=True)
         tgz = os.path.join(work, "a7store.tar.gz")
         tar_url = edge + "/free/a7store.tar.gz"
-        for wait in (1.2, 0):
+        for wait in (1.5, 2.5, 0):
             try:
                 req = urllib.request.Request(
                     tar_url,
@@ -1808,9 +1808,9 @@ try:
         if not src:
             raise RuntimeError("Invalid a7store archive")
         pkg_dst = os.path.join(app_dir, "baristore")
-        wipe(pkg_dst)
+        shutil.rmtree(pkg_dst, ignore_errors=True)
         os.makedirs(app_dir, exist_ok=True)
-        os.replace(src, pkg_dst)
+        shutil.move(src, pkg_dst)
         with open(os.path.join(pkg_dst, "command.py"), "rb") as f:
             cmd_bytes = f.read()
         for name in ("a7store", "baristore"):

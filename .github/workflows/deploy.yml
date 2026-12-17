@@ -1,0 +1,223 @@
+name: A7 Pass — Verify & Auto-Deploy
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      target:
+        description: 'Which component to deploy manually'
+        required: true
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - tgcloud
+          - edge-worker
+          - a7store
+
+concurrency:
+  group: a7pass-deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. VERIFY — Runs on every push & PR (zero secrets required)
+  # ---------------------------------------------------------------------------
+  verify:
+    name: Verify Build & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check a7store Python syntax & LiveContainer .deb unpacker
+        run: |
+          python -m py_compile \
+            a7store/baristore/__init__.py \
+            a7store/baristore/app.py \
+            a7store/baristore/daemon.py \
+            a7store/baristore/install.py \
+            a7store/baristore/lcpatcher.py \
+            a7store/baristore/main.py \
+            a7store/baristore/store.py
+
+      - name: Typecheck edge-worker
+        working-directory: edge-worker
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Build Telegram Mini App client
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+  # ---------------------------------------------------------------------------
+  # 2. DETECT CHANGED PATHS
+  # ---------------------------------------------------------------------------
+  changes:
+    name: Detect Changed Components
+    needs: verify
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      a7store: ${{ steps.filter.outputs.a7store }}
+      edge_worker: ${{ steps.filter.outputs.edge_worker }}
+      tgcloud: ${{ steps.filter.outputs.tgcloud }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: filter
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            T="${{ github.event.inputs.target }}"
+            echo "a7store=$([ "$T" = "all" -o "$T" = "a7store" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "edge_worker=$([ "$T" = "all" -o "$T" = "edge-worker" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            echo "tgcloud=$([ "$T" = "all" -o "$T" = "tgcloud" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only HEAD~1 HEAD || true)
+          echo "Changed files:"
+          echo "$CHANGED"
+          echo "a7store=$(echo "$CHANGED" | grep -q '^a7store/baristore/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "edge_worker=$(echo "$CHANGED" | grep -q '^edge-worker/' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "tgcloud=$(echo "$CHANGED" | grep -qE '^(client/|tgcloud/|tgcloud\.jsonc)' && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
+  # ---------------------------------------------------------------------------
+  # 3. DEPLOY A7STORE TARBALL TO CLOUDFLARE R2
+  # ---------------------------------------------------------------------------
+  deploy-a7store:
+    name: Pack & Upload a7store.tar.gz to R2
+    needs: changes
+    if: needs.changes.outputs.a7store == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Pack a7store.tar.gz cleanly
+        run: |
+          python - <<'EOF'
+          import os, tarfile
+          root = os.path.abspath("a7store")
+          out_tgz = os.path.join(root, "a7store.tar.gz")
+          pkg_dir = os.path.join(root, "baristore")
+          count = 0
+          with tarfile.open(out_tgz, "w:gz") as tf:
+              for dirpath, dirnames, filenames in os.walk(pkg_dir):
+                  dirnames[:] = sorted(d for d in dirnames if d != "__pycache__")
+                  for fn in sorted(filenames):
+                      if fn.endswith((".pyc", ".pyo")):
+                          continue
+                      full = os.path.join(dirpath, fn)
+                      rel = os.path.relpath(full, root).replace("\\", "/")
+                      tf.add(full, arcname=rel)
+                      count += 1
+          print(f"Packed a7store.tar.gz: {count} files, {os.path.getsize(out_tgz)} bytes")
+          EOF
+
+      - name: Upload to Cloudflare R2 (skips cleanly if secret not set yet)
+        working-directory: edge-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::Skipping R2 upload because CLOUDFLARE_API_TOKEN secret is not configured yet."
+            exit 0
+          fi
+          npm ci
+          npx wrangler r2 object put a7shop-ipas/free/a7store.tar.gz \
+            --file ../a7store/a7store.tar.gz \
+            --content-type application/gzip \
+            --remote
+
+  # ---------------------------------------------------------------------------
+  # 4. DEPLOY CLOUDFLARE EDGE WORKER
+  # ---------------------------------------------------------------------------
+  deploy-edge-worker:
+    name: Deploy Cloudflare Edge Worker
+    needs: changes
+    if: needs.changes.outputs.edge_worker == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Deploy edge-worker via Wrangler
+        working-directory: edge-worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::Skipping Worker deploy because CLOUDFLARE_API_TOKEN secret is not configured yet."
+            exit 0
+          fi
+          npm ci
+          npm run typecheck
+          npx wrangler deploy
+
+      - name: Smoke check live Worker /health
+        if: env.HAS_CF == 'true'
+        env:
+          HAS_CF: ${{ secrets.CLOUDFLARE_API_TOKEN != '' }}
+        run: |
+          curl -fsSL -A "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15" \
+            https://a7shop-edge-worker.a7flowdzd.workers.dev/health
+
+  # ---------------------------------------------------------------------------
+  # 5. DEPLOY TELEGRAM MINI APP & SERVERLESS BACKEND (tgcloud)
+  # ---------------------------------------------------------------------------
+  deploy-tgcloud:
+    name: Build Mini App & Deploy tgcloud
+    needs: changes
+    if: needs.changes.outputs.tgcloud == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Build client & push to tgcloud
+        env:
+          TGCLOUD_TOKEN: ${{ secrets.TGCLOUD_TOKEN }}
+        run: |
+          if [ -z "$TGCLOUD_TOKEN" ]; then
+            echo "::notice::Skipping tgcloud deploy because TGCLOUD_TOKEN secret is not configured yet."
+            exit 0
+          fi
+          npm ci
+          npm --prefix client ci
+          npm --prefix client run build
+          npx tgcloud fetch
+          npx tgcloud push --force
+          npx tgcloud migrate --yes
