@@ -85,7 +85,13 @@ export default async function (input, ctx) {
     }
     appliedPromoCode = promoResult.code;
     discountStars = promoResult.discountStars;
-    totalStars = promoResult.finalStars;
+    totalStars = Math.max(0, Number(promoResult.finalStars || 0));
+  }
+
+  if (totalStars <= 0) {
+    throw new EndpointError('This product is free — tap Get Free instead.', {
+      code: 'USE_FREE_CLAIM',
+    });
   }
 
   const order = await createPendingOrder({

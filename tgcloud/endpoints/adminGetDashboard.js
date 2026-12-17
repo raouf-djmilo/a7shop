@@ -8,7 +8,7 @@ import { desc, eq, sql } from 'sdk/db';
 import { orders, signingJobs, users } from '../schema.js';
 import { KV_KEYS, getSetting } from '../lib/config.js';
 import { getCatalogWithStock } from '../lib/db-helpers.js';
-import { requireAdminUser, serializeSigningJob } from '../lib/serializers.js';
+import { requireAdminUser, serializeProduct, serializeSigningJob } from '../lib/serializers.js';
 
 export default async function (_input, ctx) {
   await requireAdminUser(ctx);
@@ -57,5 +57,6 @@ export default async function (_input, ctx) {
       maintenanceMode: Boolean(maintenanceMode),
     },
     recentJobs: recentJobs.map(serializeSigningJob),
+    products: catalog.map(serializeProduct),
   };
 }

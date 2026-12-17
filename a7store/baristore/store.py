@@ -573,7 +573,14 @@ def download(v, progress):
     if os.path.exists(path) and (not v["sha256"] or file_sha256(path) == v["sha256"].lower()) and whole_zip(path):
         return path
     try:
-        r = client().get(v["url"], timeout=1800)
+        r = client().get(
+            v["url"],
+            headers={
+                "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                "Accept": "*/*",
+            },
+            timeout=1800,
+        )
     except http.HttpError as e:
         raise RuntimeError("download failed: %s" % e) from e
     if not r.ok:

@@ -264,7 +264,7 @@ export function buildOtaRedirectHtml(params: {
     <h1>Ready to Install on iPhone</h1>
     <p>Tap below in <strong>iOS Safari</strong> to trigger Apple Over-The-Air installation. After tapping Install, return to your Home Screen to watch progress.</p>
     <a id="installBtn" class="btn" href="${safeItms}">Install Signed App</a>
-    <a class="sub" href="https://t.me/${safeBot}">Return to A7SHOP in Telegram</a>
+    <a class="sub" href="https://t.me/${safeBot}">Return to A7 Pass in Telegram</a>
     <div class="meta">Build #${safeJob} • Auto-expires in 24h</div>
   </main>
   <script>
@@ -348,12 +348,12 @@ export function buildBridgeLaunchHtml(params: {
     <a id="launchBtn" class="btn" href="${safeHref}">${safeBtn}</a>
     ${secondaryBlock}
     ${safeHint ? `<div class="hint">${safeHint}</div>` : ''}
-    <a class="sub" href="https://t.me/${safeBot}">Return to A7SHOP in Telegram</a>
+    <a class="sub" href="https://t.me/${safeBot}">Return to A7 Pass in Telegram</a>
   </main>
   <script>
     setTimeout(function () {
       window.location.href = ${JSON.stringify(params.deepLink)};
-    }, 250);
+    }, 80);
   </script>
 </body>
 </html>`;

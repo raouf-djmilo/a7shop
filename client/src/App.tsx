@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { AlertCircle, CheckCircle2, Info, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Info } from 'lucide-react';
 import { AmbientBackdrop } from './components/AmbientBackdrop';
 import { TopHeader } from './components/TopHeader';
 import { LiquidGlassDock } from './components/LiquidGlassDock';
@@ -87,13 +87,15 @@ export function App() {
           style={{ paddingBottom: 'calc(var(--safe-bottom) + 152px)' }}
         >
           {bootstrapping ? (
-            <div className="flex flex-col items-center justify-center py-24 gap-3">
-              <div className="liquid-glass h-14 w-14 rounded-3xl flex items-center justify-center">
-                <Sparkles className="h-6 w-6 text-sky-400 animate-spin" />
+            <div className="space-y-3 pt-2 animate-pulse">
+              <div className="liquid-glass h-11 rounded-full" />
+              <div className="liquid-glass h-10 rounded-full" />
+              <div className="grid grid-cols-2 gap-3">
+                <div className="liquid-glass h-44 rounded-[24px]" />
+                <div className="liquid-glass h-44 rounded-[24px]" />
+                <div className="liquid-glass h-44 rounded-[24px]" />
+                <div className="liquid-glass h-44 rounded-[24px]" />
               </div>
-              <p className="text-[13px]" style={{ color: 'var(--lg-text-secondary)' }}>
-                Connecting to A7SHOP...
-              </p>
             </div>
           ) : error ? (
             <LiquidGlassCard className="p-6 text-center space-y-3 mt-6">

@@ -89,38 +89,124 @@ async function publishA7ShopRepoSnapshot() {
     };
   });
 
-  // Keep Feather & LiveContainer starter utilities appended if admin hasn't already uploaded them
+  // Keep starter stores & utilities appended if admin hasn't already uploaded them
   const existingBundles = new Set(apps.map((a) => a.bundleIdentifier.toLowerCase()));
-  if (!existingBundles.has('thewonderofyou.feather')) {
-    apps.push({
+  const starterStores = [
+    {
       name: 'Feather',
       bundleIdentifier: 'thewonderofyou.Feather',
       developerName: 'Samara',
       subtitle: 'On-device iOS IPA signer & repo manager',
       localizedDescription:
-        'Sign and install iOS apps directly on your iPhone using your developer certificate.',
+        'Sign and install iOS apps directly on your iPhone using your developer certificate or free pairing.',
       iconURL:
-        'https://github.com/claration/feather/blob/v1.x/iOS/Resources/Icons/Main/Mac@3x.png?raw=true',
+        'https://raw.githubusercontent.com/claration/feather/v1.x/iOS/Resources/Icons/Main/Mac@3x.png',
       tintColor: '#38bdf8',
       versions: [
         {
           version: '2.10.1',
           date: '2026-12-01',
-          size: 12598584,
+          size: 14207944,
           downloadURL:
             'https://github.com/claration/feather/releases/download/v2.10.1/Feather.ipa',
           localizedDescription: 'Latest Feather on-device signing release.',
         },
       ],
-    });
+    },
+    {
+      name: 'SideStore',
+      bundleIdentifier: 'com.SideStore.SideStore',
+      developerName: 'SideStore Team',
+      subtitle: 'PC-free iOS app store with on-device 7-day refresh',
+      localizedDescription:
+        'Install and refresh iOS apps directly on iPhone over Wi-Fi without needing a computer.',
+      iconURL: 'https://apps.sidestore.io/apps/sidestore/v0.1.1/icon.png',
+      tintColor: '#6366f1',
+      versions: [
+        {
+          version: '0.6.2',
+          date: '2026-12-01',
+          size: 28873303,
+          downloadURL:
+            'https://github.com/SideStore/SideStore/releases/download/0.6.2/SideStore.ipa',
+          localizedDescription: 'Official SideStore v0.6.2 release.',
+        },
+      ],
+    },
+    {
+      name: 'AltStore',
+      bundleIdentifier: 'com.rileytestut.AltStore',
+      developerName: 'Riley Testut',
+      subtitle: 'Classic AltStore iOS sideloading marketplace',
+      localizedDescription:
+        'Browse trusted repositories and install indie iOS apps & emulators like Delta.',
+      iconURL:
+        'https://user-images.githubusercontent.com/705880/65270980-1eb96f80-dad1-11e9-9367-78ccd25ceb02.png',
+      tintColor: '#0284c7',
+      versions: [
+        {
+          version: '2.3.4',
+          date: '2026-12-01',
+          size: 40617151,
+          downloadURL: 'https://cdn.altstore.io/file/altstore/apps/altstore/2_3_4.ipa',
+          localizedDescription: 'Official AltStore Classic release.',
+        },
+      ],
+    },
+    {
+      name: 'LiveContainer',
+      bundleIdentifier: 'com.kdt.livecontainer',
+      developerName: 'khanhduytran0',
+      subtitle: 'Run unlimited apps inside 1 signed slot',
+      localizedDescription:
+        'Bypass the 3-app free Apple ID limit by launching multiple apps inside LiveContainer.',
+      iconURL:
+        'https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png',
+      tintColor: '#818cf8',
+      versions: [
+        {
+          version: '3.2.0',
+          date: '2026-12-01',
+          size: 4707271,
+          downloadURL:
+            'https://github.com/khanhduytran0/LiveContainer/releases/latest/download/LiveContainer.ipa',
+          localizedDescription: 'Latest LiveContainer release for iOS.',
+        },
+      ],
+    },
+    {
+      name: 'StikDebug',
+      bundleIdentifier: 'com.stikdebug.StikDebug',
+      developerName: 'StephenDev0',
+      subtitle: 'On-device iOS JIT enabler for emulators & apps',
+      localizedDescription: 'Enable high-performance JIT compilation on iOS without a computer.',
+      iconURL:
+        'https://avatars.githubusercontent.com/u/228940138?s=200&v=4',
+      tintColor: '#10b981',
+      versions: [
+        {
+          version: '3.4.0',
+          date: '2026-12-01',
+          size: 17399661,
+          downloadURL:
+            'https://github.com/StikDebug/StikDebug/releases/download/3.4.0/StikDebug-3.4.0.ipa',
+          localizedDescription: 'Latest StikDebug on-device JIT utility.',
+        },
+      ],
+    },
+  ];
+  for (const starter of starterStores) {
+    if (!existingBundles.has(starter.bundleIdentifier.toLowerCase())) {
+      apps.push(starter);
+    }
   }
 
   const snapshot = {
-    name: 'A7SHOP Official Repo',
+    name: 'A7 Pass Official Repo',
     identifier: 'com.a7shop.repo',
-    subtitle: 'Curated iOS apps for SideStore, AltStore & A7SHOP Cloud Signer',
+    subtitle: 'Curated iOS stores & utilities for Free (No PC) and Cloud OTA',
     description:
-      'Official A7SHOP repository hosted on Cloudflare R2 for safe 7-day SideStore/AltStore installs or instant 1-year Cloud OTA signing via @A7Pass_bot.',
+      'Official A7 Pass repository hosted on Cloudflare R2 for safe 7-day SideStore/AltStore installs or instant 1-year Cloud OTA signing via @A7Pass_bot.',
     website: 'https://t.me/A7Pass_bot',
     sourceURL: `${base}/repo/a7shop.json`,
     tintColor: '#38bdf8',

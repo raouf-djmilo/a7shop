@@ -224,8 +224,8 @@ export async function getCatalogWithStock(opts = {}) {
     };
   });
 
-  if (canUseCache) {
-    await cache.set(CACHE_KEYS.CATALOG_ACTIVE, catalog, { ttl: 60 });
+  if (canUseCache && JSON.stringify(catalog).length < 55_000) {
+    await cache.set(CACHE_KEYS.CATALOG_ACTIVE, catalog, { ttl: 60 }).catch(() => {});
   }
 
   return catalog;

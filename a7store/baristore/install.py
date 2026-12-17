@@ -51,21 +51,25 @@ class Options:
     Extensions (Use Main Profile)" signs them: one App ID for the whole app
     (an app installed before 1.3.4 has an App ID for each)."""
 
-    def __init__(self, remove_extensions=False, increased_memory=False, icon="", copy="", main_profile=False):
+    def __init__(self, remove_extensions=False, increased_memory=False, icon="", copy="", main_profile=False,
+                 custom_name="", clone_mode=False):
         self.remove_extensions, self.increased_memory, self.icon = remove_extensions, increased_memory, icon
         self.copy = copy if copy in LIVECONTAINER_COPIES else ""
         self.main_profile = main_profile
+        self.custom_name = str(custom_name or "").strip()[:60]
+        self.clone_mode = bool(clone_mode)
 
     def json(self):
         return {"remove_extensions": self.remove_extensions, "increased_memory": self.increased_memory,
-                "icon": self.icon, "copy": self.copy, "main_profile": self.main_profile}
+                "icon": self.icon, "copy": self.copy, "main_profile": self.main_profile,
+                "custom_name": self.custom_name, "clone_mode": self.clone_mode}
 
     @classmethod
     def of(cls, d):
         d = d if isinstance(d, dict) else {}
         text = lambda k: d.get(k) if isinstance(d.get(k), str) else ""
         return cls(d.get("remove_extensions") is True, d.get("increased_memory") is True, text("icon"), text("copy"),
-                   d.get("main_profile") is True)
+                   d.get("main_profile") is True, text("custom_name"), d.get("clone_mode") is True)
 
 
 # Installed: what BariStore keeps of an app it installed (installed.json).
@@ -524,8 +528,12 @@ def prepare_and_sign(ctx, holder, ipa_path, opts, status, progress):
     own = [b for b in apps if b.dir == main.dir or not opts.main_profile]
     if ctx.previous:
         main_new = ctx.previous[1].get(main.dir) or ctx.previous[0]
+    elif ctx.reuse.pick:
+        main_new = ctx.reuse.pick
+    elif opts.clone_mode:
+        main_new = fresh_identifier(main.id + ".a7clone", team, sh.on_device)
     else:
-        main_new = ctx.reuse.pick or new_identifier(main.id, team)
+        main_new = new_identifier(main.id, team)
     ids = identifiers(apps, main, main_new, ctx.previous[1] if ctx.previous else None)
     # A new App ID whose identifier exists: is an app installed under it?
     if not ctx.previous and not ctx.reuse.pick and any(a.identifier == main_new for a in sh.app_ids):
@@ -607,6 +615,9 @@ def prepare_and_sign(ctx, holder, ipa_path, opts, status, progress):
         entitlements["application-identifier"] = "%s.%s" % (team, app_id)
         entitlements["com.apple.developer.team-identifier"] = team
         plan_bundles[b.dir] = bundle.Signing(ids[b.dir], profile, entitlements)
+    if opts.custom_name:
+        info_edits.setdefault(main.dir, {})["CFBundleDisplayName"] = opts.custom_name
+        info_edits[main.dir]["CFBundleName"] = opts.custom_name
     add_files = alt_certificate(bundles, main, cert, ctx.udid, info_edits)
     plan = bundle.Plan(codesign.Identity(cert.der, chain_for(leaf_info), cert.key, team, common_name),
                        plan_bundles, info_edits, add_files)

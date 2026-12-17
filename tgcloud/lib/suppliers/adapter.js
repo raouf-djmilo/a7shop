@@ -111,13 +111,71 @@ export class ExternalApiSupplierAdapter {
 }
 
 /**
+ * Digital Asset Supplier (Documents, Any Uploaded File, or Protected `.ipa` Apps).
+ */
+export class DigitalAssetSupplierAdapter {
+  /**
+   * @param {{ product: object, order: object }} params
+   */
+  async fulfill({ product }) {
+    const meta = product.metadata && typeof product.metadata === 'object' ? product.metadata : {};
+    const sourceType = String(
+      meta.sourceType || (meta.ipaUrl || meta.assetUuid ? 'ipa_app' : meta.telegramFileId ? 'file' : 'document')
+    );
+    const ipaDeliveryMode =
+      sourceType === 'ipa_app'
+        ? String(meta.ipaDeliveryMode || 'install_only')
+        : 'install_and_file';
+    const assetUuid = typeof meta.assetUuid === 'string' && meta.assetUuid.trim() ? meta.assetUuid.trim() : null;
+    const ipaUrl =
+      typeof meta.ipaUrl === 'string' && meta.ipaUrl.startsWith('https://') ? meta.ipaUrl : null;
+    const telegramFileId =
+      typeof meta.telegramFileId === 'string' && meta.telegramFileId.trim()
+        ? meta.telegramFileId.trim()
+        : null;
+    const documentText =
+      typeof meta.documentText === 'string' && meta.documentText.trim()
+        ? meta.documentText.trim()
+        : null;
+
+    // Protect install-only IPAs: never leak raw URL inside `keys` or chat
+    const exposeRawIpa = sourceType !== 'ipa_app' || ipaDeliveryMode === 'install_and_file';
+
+    return {
+      ok: true,
+      keys: [],
+      primaryInventoryId: null,
+      sourceType,
+      ipaDeliveryMode,
+      assetUuid,
+      documentText,
+      telegramFileId: exposeRawIpa ? telegramFileId : null,
+      fileName: typeof meta.fileName === 'string' ? meta.fileName : null,
+      ipaUrl: exposeRawIpa ? ipaUrl : null,
+      hasPrivateIpa: Boolean(sourceType === 'ipa_app' && (assetUuid || ipaUrl)),
+      bundleId: typeof meta.bundleId === 'string' ? meta.bundleId : null,
+      version: typeof meta.version === 'string' ? meta.version : null,
+      instructions:
+        meta.deliveryNote ||
+        (sourceType === 'ipa_app' && ipaDeliveryMode === 'install_only'
+          ? 'Protected Install-Only App: tap Install in Orders to sideload on iPhone.'
+          : telegramFileId || assetUuid
+            ? 'Ready inside Orders and delivered in Telegram chat.'
+            : 'Available immediately in Telegram chat and Orders.'),
+    };
+  }
+}
+
+/**
  * Resolve the right SupplierAdapter for a product's `fulfillmentType`.
- * @param {'local_stock' | 'supplier_api' | 'ios_cert_queue'} fulfillmentType
+ * @param {'local_stock' | 'supplier_api' | 'ios_cert_queue' | 'digital_asset'} fulfillmentType
  */
 export function getSupplierAdapter(fulfillmentType) {
   switch (fulfillmentType) {
     case 'local_stock':
       return new LocalVaultSupplierAdapter();
+    case 'digital_asset':
+      return new DigitalAssetSupplierAdapter();
     case 'ios_cert_queue':
       return new IosCertQueueSupplierAdapter();
     case 'supplier_api':

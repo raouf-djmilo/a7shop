@@ -9,7 +9,7 @@
 import { api, db } from 'sdk';
 import { eq } from 'sdk/db';
 import { certOrders, orders, products, users } from '../../schema.js';
-import { KV_KEYS, getSetting } from '../config.js';
+import { KV_KEYS, getSetting, signHmacSha256 } from '../config.js';
 import { submitCertOrderWithFailover } from '../certs/provider.js';
 import {
   getOrderByInvoicePayload,
@@ -122,9 +122,32 @@ export async function fulfillPaidOrder({
     return { status: 'refunded', reason: result.reason };
   }
 
+  const meta = product.metadata && typeof product.metadata === 'object' ? product.metadata : {};
+  const isInstallOnly =
+    (result.sourceType || meta.sourceType) === 'ipa_app' &&
+    (result.ipaDeliveryMode || meta.ipaDeliveryMode || 'install_only') === 'install_only';
+
   const deliveredPayload = {
     keys: result.keys || [],
     instructions: result.instructions || '',
+    ...(result.sourceType || meta.sourceType ? { sourceType: result.sourceType || meta.sourceType } : {}),
+    ...(result.ipaDeliveryMode || meta.ipaDeliveryMode
+      ? { ipaDeliveryMode: result.ipaDeliveryMode || meta.ipaDeliveryMode }
+      : {}),
+    ...(result.assetUuid || meta.assetUuid ? { assetUuid: result.assetUuid || meta.assetUuid } : {}),
+    ...(result.hasPrivateIpa ? { hasPrivateIpa: true } : {}),
+    ...(result.documentText || meta.documentText
+      ? { documentText: result.documentText || meta.documentText }
+      : {}),
+    ...(!isInstallOnly && (result.telegramFileId || meta.telegramFileId)
+      ? { telegramFileId: result.telegramFileId || meta.telegramFileId }
+      : {}),
+    ...(result.fileName || meta.fileName ? { fileName: result.fileName || meta.fileName } : {}),
+    ...(!isInstallOnly && (result.ipaUrl || meta.ipaUrl)
+      ? { ipaUrl: result.ipaUrl || meta.ipaUrl }
+      : {}),
+    ...(result.bundleId || meta.bundleId ? { bundleId: result.bundleId || meta.bundleId } : {}),
+    ...(result.version || meta.version ? { version: result.version || meta.version } : {}),
     ...(result.supplierOrderId ? { supplierOrderId: result.supplierOrderId } : {}),
   };
 
@@ -213,38 +236,89 @@ export async function fulfillPaidOrder({
     }
   }
 
-  // 4. Instant delivery message to the user's Telegram chat
-  const keyBlocks = deliveredPayload.keys
-    .map((k) => `<pre>${escapeHtml(k)}</pre>`)
-    .join('\n');
+  // 4. Instant delivery message + optional Telegram file/IPA delivery to chat
+  await deliverOrderMessageToChat({
+    chatId,
+    order: finalized,
+    deliveredPayload,
+  });
 
-  const miniAppUrl = await getSetting(KV_KEYS.MINI_APP_URL, null);
-  const replyMarkup = miniAppUrl
-    ? {
-        inline_keyboard: [
-          [
-            {
-              text: '📦 Open My Orders in A7SHOP',
-              web_app: { url: String(miniAppUrl) },
-            },
-          ],
-        ],
-      }
-    : undefined;
+  return { status: 'delivered', order: finalized };
+}
+
+/**
+ * Send delivered order summary + any attached Telegram file/IPA directly in chat.
+ * Reusable across paid Stars checkout, 0-Star free claims, and `resendOrderAsset`.
+ */
+export async function deliverOrderMessageToChat({ chatId, order, deliveredPayload }) {
+  const isInstallOnly =
+    deliveredPayload?.sourceType === 'ipa_app' &&
+    deliveredPayload?.ipaDeliveryMode === 'install_only';
+
+  const keysList = Array.isArray(deliveredPayload?.keys) ? deliveredPayload.keys : [];
+  const keyBlocks = keysList.map((k) => `<pre>${escapeHtml(k)}</pre>`).join('\n');
+  const docText = typeof deliveredPayload?.documentText === 'string' && deliveredPayload.documentText.trim()
+    ? `\n\n📄 <b>Included Document:</b>\n<pre>${escapeHtml(deliveredPayload.documentText.slice(0, 2000))}</pre>`
+    : '';
+
+  const [miniAppUrl, edgeUrl, hmacSecret] = await Promise.all([
+    getSetting(KV_KEYS.MINI_APP_URL, null),
+    getSetting(KV_KEYS.EDGE_WORKER_URL, null),
+    getSetting(KV_KEYS.HMAC_SECRET, null),
+  ]);
+
+  const inlineKeyboard = [];
+  if (!isInstallOnly && deliveredPayload?.assetUuid && edgeUrl && hmacSecret) {
+    const cleanEdge = String(edgeUrl).replace(/\/+$/, '');
+    const assetUuid = String(deliveredPayload.assetUuid);
+    const exp = Math.floor(Date.now() / 1000) + 86400; // 24h chat link
+    const sig = await signHmacSha256(hmacSecret, `prodasset:${assetUuid}:${exp}`);
+    const fileName = String(deliveredPayload.fileName || 'attachment.bin')
+      .replace(/[^a-zA-Z0-9._-]/g, '_')
+      .slice(0, 80);
+    const dlUrl =
+      deliveredPayload.sourceType === 'ipa_app'
+        ? `${cleanEdge}/products/protected/${encodeURIComponent(assetUuid)}/app.ipa?exp=${exp}&sig=${encodeURIComponent(sig)}`
+        : `${cleanEdge}/products/file/${encodeURIComponent(assetUuid)}/${encodeURIComponent(fileName)}?exp=${exp}&sig=${encodeURIComponent(sig)}&dl=1`;
+    inlineKeyboard.push([{ text: `⬇️ Download ${fileName.slice(0, 24)}`, url: dlUrl }]);
+  }
+
+  if (miniAppUrl) {
+    const cleanBase = String(miniAppUrl).replace(/\/+$/, '');
+    inlineKeyboard.push([
+      {
+        text: isInstallOnly ? '📲 Install App in Orders' : '📦 Open My Orders in A7 Pass',
+        web_app: { url: `${cleanBase}?startapp=tab_orders` },
+      },
+    ]);
+  }
 
   await api.sendMessage({
     chat_id: chatId,
     parse_mode: 'HTML',
     text:
-      `✅ <b>Order Confirmed — ${escapeHtml(finalized.orderCode)}</b>\n` +
-      `🛍 <b>${escapeHtml(finalized.productTitle)}</b>\n\n` +
-      `🔑 <b>Your Delivery:</b>\n${keyBlocks}\n\n` +
-      (deliveredPayload.instructions
-        ? `ℹ️ <i>${escapeHtml(deliveredPayload.instructions)}</i>\n\n`
+      `✅ <b>Order Confirmed — ${escapeHtml(order.orderCode)}</b>\n` +
+      `🛍 <b>${escapeHtml(order.productTitle)}</b>` +
+      (Number(order.quantity || 1) > 1 ? ` ×${Number(order.quantity)}` : '') +
+      (keyBlocks ? `\n\n🔑 <b>Your Delivery (${keysList.length}):</b>\n${keyBlocks}` : '') +
+      docText +
+      (isInstallOnly ? `\n\n🔒 <i>Protected Install-Only App — tap below to install inside A7 Pass.</i>` : '') +
+      (deliveredPayload?.instructions
+        ? `\n\nℹ️ <i>${escapeHtml(deliveredPayload.instructions)}</i>`
         : '') +
-      `Archived safely inside <b>A7SHOP → Orders</b>.`,
-    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+      `\n\nArchived safely inside <b>A7 Pass → Orders</b>.`,
+    ...(inlineKeyboard.length > 0 ? { reply_markup: { inline_keyboard: inlineKeyboard } } : {}),
   });
 
-  return { status: 'delivered', order: finalized };
+  if (!isInstallOnly && deliveredPayload?.telegramFileId) {
+    try {
+      await api.sendDocument({
+        chat_id: chatId,
+        document: String(deliveredPayload.telegramFileId),
+        caption: `📦 ${order.productTitle} (${order.orderCode})`,
+      });
+    } catch (err) {
+      console.warn('deliverOrderMessageToChat: sendDocument failed', { err: err?.message });
+    }
+  }
 }

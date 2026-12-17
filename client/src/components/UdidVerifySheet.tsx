@@ -219,7 +219,7 @@ export function UdidVerifySheet({
                         </p>
                         <p className="mt-0.5" style={{ color: 'var(--lg-text-secondary)' }}>
                           Open <strong>Settings → Profile Downloaded → Install</strong>. Return to
-                          A7SHOP to finish automatically.
+                          A7 Pass to finish automatically.
                         </p>
                       </div>
                     </div>

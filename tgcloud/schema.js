@@ -113,7 +113,7 @@ export const products = table(
       t.sortOrder
     ),
     activeSortIdx: index('idx_products_active_sort').on(t.isActive, t.sortOrder),
-    priceStarsCheck: check('chk_products_price_stars', sql`${t.priceStars} > 0`),
+    priceStarsCheck: check('chk_products_price_stars', sql`${t.priceStars} >= 0`),
     priceUsdCheck: check('chk_products_price_usd', sql`${t.priceUsdCents} >= 0`),
     categoryCheck: check(
       'chk_products_category',
@@ -121,7 +121,7 @@ export const products = table(
     ),
     fulfillmentCheck: check(
       'chk_products_fulfillment',
-      sql`${t.fulfillmentType} IN ('local_stock', 'supplier_api', 'ios_cert_queue')`
+      sql`${t.fulfillmentType} IN ('local_stock', 'supplier_api', 'ios_cert_queue', 'digital_asset')`
     ),
   })
 );
@@ -208,13 +208,13 @@ export const orders = table(
     productIdx: index('idx_orders_product_id').on(t.productId),
     providerCheck: check(
       'chk_orders_provider',
-      sql`${t.paymentProvider} IN ('telegram_stars', 'paypal')`
+      sql`${t.paymentProvider} IN ('telegram_stars', 'paypal', 'free_claim')`
     ),
     statusCheck: check(
       'chk_orders_status',
       sql`${t.status} IN ('pending', 'paid', 'delivered', 'failed', 'refunded')`
     ),
-    amountCheck: check('chk_orders_amount', sql`${t.amount} > 0`),
+    amountCheck: check('chk_orders_amount', sql`${t.amount} >= 0`),
     qtyCheck: check('chk_orders_qty', sql`${t.quantity} >= 1`),
   })
 );
@@ -517,6 +517,79 @@ export const promoRedemptions = table(
     codeUserUnique: uniqueIndex('uidx_promo_redemption_user').on(
       t.promoCode,
       t.telegramId
+    ),
+  })
+);
+
+// ---------------------------------------------------------------------------
+// 12. PATCHER_PLATFORMS & PATCHER_TWEAKS — Modular iOS App Patcher Studio
+// ---------------------------------------------------------------------------
+export const patcherPlatforms = table(
+  'patcher_platforms',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    slug: text('slug').notNull().unique(), // 'youtube' | 'youtube_music' | 'spotify' | 'instagram' | 'facebook' | 'tiktok' | 'snapchat'
+    name: text('name').notNull(),
+    bundleId: text('bundle_id').notNull(), // primary App Store bundle ID
+    bundleAliases: json('bundle_aliases'), // string[] of regional/alternate bundle IDs
+    iconUrl: text('icon_url'),
+    brandColor: text('brand_color').notNull().default('#007AFF'),
+    baseIpaR2Key: text('base_ipa_r2_key'), // R2 key under patcher/bases/...
+    baseIpaUrl: text('base_ipa_url'), // optional direct HTTPS base .ipa URL
+    baseVersion: text('base_version'),
+    baseSizeBytes: integer('base_size_bytes').notNull().default(0),
+    highBanRisk: boolean('high_ban_risk').notNull().default(false),
+    riskNote: text('risk_note'),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at', { mode: 'timestamp' })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer('updated_at', { mode: 'timestamp' })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => ({
+    activeSortIdx: index('idx_patcher_platforms_active_sort').on(
+      t.isActive,
+      t.sortOrder
+    ),
+    bundleIdx: index('idx_patcher_platforms_bundle').on(t.bundleId),
+  })
+);
+
+export const patcherTweaks = table(
+  'patcher_tweaks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    platformSlug: text('platform_slug').notNull(), // logical link -> patcher_platforms.slug
+    slug: text('slug').notNull(),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    category: text('category').notNull().default('adblock'), // 'adblock' | 'media' | 'privacy' | 'ui' | 'other'
+    tweakR2Key: text('tweak_r2_key').notNull(), // R2 key under patcher/tweaks/... (.dylib or .deb)
+    tweakFilename: text('tweak_filename').notNull(),
+    tweakSizeBytes: integer('tweak_size_bytes').notNull().default(0),
+    version: text('version').notNull().default('1.0'),
+    defaultEnabled: boolean('default_enabled').notNull().default(true),
+    isActive: boolean('is_active').notNull().default(true),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at', { mode: 'timestamp' })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer('updated_at', { mode: 'timestamp' })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (t) => ({
+    platformActiveIdx: index('idx_patcher_tweaks_platform_active').on(
+      t.platformSlug,
+      t.isActive,
+      t.sortOrder
+    ),
+    catCheck: check(
+      'chk_patcher_tweaks_category',
+      sql`${t.category} IN ('adblock', 'media', 'privacy', 'ui', 'other')`
     ),
   })
 );

@@ -47,15 +47,19 @@ export default async function (_input, ctx) {
     });
   }
 
-  // Automatically consume any newly captured UDID from Safari on reload/bootstrap
+  // Only check pending Edge UDID profile when user has no UDID yet or returned from `startapp=udid_*`
   let userRow = initialUser;
-  try {
-    const { synced, userRow: updated } = await consumeLatestUdidForUser(tgUser.id);
-    if (synced && updated) {
-      userRow = updated;
+  const shouldSyncUdid =
+    !userRow.udid || (typeof startParam === 'string' && startParam.startsWith('udid_'));
+  if (shouldSyncUdid) {
+    try {
+      const { synced, userRow: updated } = await consumeLatestUdidForUser(tgUser.id);
+      if (synced && updated) {
+        userRow = updated;
+      }
+    } catch (err) {
+      console.warn('getBootstrap: udid auto-consume skipped', { err: err?.message });
     }
-  } catch (err) {
-    console.warn('getBootstrap: udid auto-consume skipped', { err: err?.message });
   }
 
   return {

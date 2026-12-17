@@ -1,11 +1,18 @@
 /**
  * Telegram Update Handler: `callback_query` (`tgcloud/handlers/callback_query.js`)
- * Handles inline quick-action buttons from bot welcome messages.
+ * Handles inline quick-action buttons from bot chat commands (`/start`, `/install`, `/sign`, `/generate`, `/orders`).
  */
 
-import { api } from 'sdk';
-import { getUserOrders } from '../lib/db-helpers.js';
-import { escapeHtml } from '../lib/payments/fulfillment.js';
+import { api, db } from 'sdk';
+import { and, eq } from 'sdk/db';
+import { orders } from '../schema.js';
+import {
+  sendGenerateMenu,
+  sendInstallMenu,
+  sendOrdersMenu,
+  sendSignMenu,
+} from '../lib/chat-menus.js';
+import { deliverOrderMessageToChat } from '../lib/payments/fulfillment.js';
 
 export default async function (callbackQuery, _ctx) {
   if (!callbackQuery || !callbackQuery.id) return;
@@ -17,23 +24,42 @@ export default async function (callbackQuery, _ctx) {
   await api.answerCallbackQuery({ callback_query_id: callbackQuery.id });
   if (!chatId || !userId) return;
 
+  if (data === 'quick:install') {
+    await sendInstallMenu(chatId);
+    return;
+  }
+
+  if (data === 'quick:sign') {
+    await sendSignMenu(chatId, userId);
+    return;
+  }
+
+  if (data === 'quick:generate') {
+    await sendGenerateMenu(chatId, userId);
+    return;
+  }
+
   if (data === 'quick:orders') {
-    const recent = await getUserOrders(userId, 5);
-    if (recent.length === 0) {
-      await api.sendMessage({
-        chat_id: chatId,
-        text: 'No orders yet. Open the A7SHOP Mini App to browse available keys and iOS certificates.',
-      });
+    await sendOrdersMenu(chatId, userId);
+    return;
+  }
+
+  if (data.startsWith('quick:resend:')) {
+    const orderId = Number(data.slice('quick:resend:'.length));
+    if (!Number.isSafeInteger(orderId) || orderId <= 0) return;
+    const order = await db
+      .select()
+      .from(orders)
+      .where(and(eq(orders.id, orderId), eq(orders.telegramId, Number(userId))))
+      .get();
+    if (!order || order.status !== 'delivered') {
+      await api.sendMessage({ chat_id: chatId, text: 'Order not found or not delivered yet.' });
       return;
     }
-
-    const lines = recent.map(
-      (o) => `• <b>${escapeHtml(o.orderCode)}</b> — ${escapeHtml(o.productTitle)} (${escapeHtml(o.status)})`
-    );
-    await api.sendMessage({
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text: `📦 <b>Your Recent Orders</b>\n\n${lines.join('\n')}`,
+    await deliverOrderMessageToChat({
+      chatId,
+      order,
+      deliveredPayload: order.deliveredPayload || {},
     });
     return;
   }
@@ -43,10 +69,10 @@ export default async function (callbackQuery, _ctx) {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `📱 <b>How to Capture UDID &amp; Sign IPAs</b>\n\n` +
-        `1. Open the <b>A7SHOP Mini App</b> and switch to <b>iOS Signer</b>.\n` +
-        `2. Tap <b>Get UDID</b> to install the signed Apple profile via Safari.\n` +
-        `3. Drop any <code>.ipa</code> file, customize Name/Bundle ID, and tap <b>Sign &amp; Generate OTA Install</b>.`,
+        `🛠 <b>A7 Pass Help</b>\n\n` +
+        `• Use <b>/install</b> for Free (No PC) &amp; Store apps\n` +
+        `• Use <b>/sign</b> for UDID &amp; Cloud OTA signing\n` +
+        `• Use <b>/generate</b> for ready OTA install links`,
     });
   }
 }

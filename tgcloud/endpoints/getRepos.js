@@ -34,11 +34,32 @@ const BOOTSTRAP_APPS = [
     downloadUrl: 'https://github.com/claration/feather/releases/download/v2.10.1/Feather.ipa',
   },
   {
+    id: 'sidestore',
+    name: 'SideStore',
+    subtitle: 'PC-free iOS app store with 7-day refresh',
+    bundleId: 'com.SideStore.SideStore',
+    downloadUrl: 'https://github.com/SideStore/SideStore/releases/download/0.6.2/SideStore.ipa',
+  },
+  {
+    id: 'altstore',
+    name: 'AltStore',
+    subtitle: 'Classic iOS sideloading store',
+    bundleId: 'com.rileytestut.AltStore',
+    downloadUrl: 'https://cdn.altstore.io/file/altstore/apps/altstore/2_3_4.ipa',
+  },
+  {
     id: 'livecontainer',
     name: 'LiveContainer',
     subtitle: 'Run multiple apps inside 1 signed slot',
     bundleId: 'com.kdt.livecontainer',
     downloadUrl: 'https://github.com/khanhduytran0/LiveContainer/releases/latest/download/LiveContainer.ipa',
+  },
+  {
+    id: 'stikdebug',
+    name: 'StikDebug',
+    subtitle: 'On-device JIT enabler for emulators & apps',
+    bundleId: 'com.stikdebug.StikDebug',
+    downloadUrl: 'https://github.com/StikDebug/StikDebug/releases/download/3.4.0/StikDebug-3.4.0.ipa',
   },
 ];
 
@@ -60,9 +81,9 @@ export default async function (_input, ctx) {
 
   const repos = [
     {
-      name: 'A7SHOP Official',
+      name: 'A7 Pass Official',
       url: a7shopRepoUrl,
-      description: 'Official A7SHOP curated repo (SideStore / AltStore / Feather)',
+      description: 'Official A7 Pass curated repo (SideStore / AltStore / Feather)',
     },
     ...baseRepos,
   ];

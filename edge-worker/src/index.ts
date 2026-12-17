@@ -122,7 +122,10 @@ app.post('/internal/r2/presign-upload', async (c) => {
   for (const [slot, objectKey] of Object.entries(body.keys)) {
     const allowedPrefix =
       typeof objectKey === 'string' &&
-      (objectKey.startsWith('jobs/') || objectKey.startsWith('repo/'));
+      (objectKey.startsWith('jobs/') ||
+        objectKey.startsWith('repo/') ||
+        objectKey.startsWith('products/') ||
+        objectKey.startsWith('patcher/'));
     if (!allowedPrefix) {
       return c.json({ error: `Invalid R2 key for slot ${slot}` }, 400);
     }
@@ -175,7 +178,13 @@ async function verifyUploadQuery(
   if (!key || !exp || !sig) {
     return { ok: false, status: 400, error: 'Missing upload signature parameters.' };
   }
-  if (!key.startsWith('jobs/') && !key.startsWith('repo/')) {
+  const allowedPrefix =
+    key.startsWith('jobs/') ||
+    key.startsWith('repo/') ||
+    key.startsWith('free/uploads/') ||
+    key.startsWith('products/') ||
+    key.startsWith('patcher/');
+  if (!allowedPrefix || key.includes('..')) {
     return { ok: false, status: 400, error: 'Disallowed R2 key prefix.' };
   }
   const expNum = Number(exp);
@@ -828,11 +837,11 @@ app.get('/repo/a7shop.json', async (c) => {
 
   const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
   const feed = {
-    name: 'A7SHOP Official Repo',
+    name: 'A7 Pass Official Repo',
     identifier: 'com.a7shop.repo',
-    subtitle: 'Curated iOS utilities & apps for SideStore, AltStore, and Feather',
+    subtitle: 'Curated iOS stores & utilities for Free (No PC) and Cloud OTA',
     description:
-      'Official A7SHOP repository for safe on-device 7-day sideloading with your own Apple ID, or instant 1-year Cloud OTA signing inside @A7Pass_bot.',
+      'Official A7 Pass repository for safe on-device 7-day sideloading with your own Apple ID, or instant 1-year Cloud OTA signing inside @A7Pass_bot.',
     website: 'https://t.me/A7Pass_bot',
     tintColor: '#38bdf8',
     apps: [
@@ -842,15 +851,15 @@ app.get('/repo/a7shop.json', async (c) => {
         developerName: 'Samara',
         subtitle: 'On-device iOS IPA signer & repo manager',
         localizedDescription:
-          'Sign and install iOS apps directly on your iPhone using your own developer certificate.',
+          'Sign and install iOS apps directly on your iPhone using your developer certificate or free pairing.',
         iconURL:
-          'https://github.com/claration/feather/blob/v1.x/iOS/Resources/Icons/Main/Mac@3x.png?raw=true',
+          'https://raw.githubusercontent.com/claration/feather/v1.x/iOS/Resources/Icons/Main/Mac@3x.png',
         tintColor: '#38bdf8',
         versions: [
           {
             version: '2.10.1',
             date: '2026-12-01',
-            size: 12598584,
+            size: 14207944,
             downloadURL:
               'https://github.com/claration/feather/releases/download/v2.10.1/Feather.ipa',
             localizedDescription: 'Latest Feather on-device signing release.',
@@ -858,21 +867,85 @@ app.get('/repo/a7shop.json', async (c) => {
         ],
       },
       {
+        name: 'SideStore',
+        bundleIdentifier: 'com.SideStore.SideStore',
+        developerName: 'SideStore Team',
+        subtitle: 'PC-free iOS app store with on-device 7-day refresh',
+        localizedDescription:
+          'Install and refresh iOS apps directly on iPhone over Wi-Fi without needing a computer.',
+        iconURL: 'https://apps.sidestore.io/apps/sidestore/v0.1.1/icon.png',
+        tintColor: '#6366f1',
+        versions: [
+          {
+            version: '0.6.2',
+            date: '2026-12-01',
+            size: 28873303,
+            downloadURL:
+              'https://github.com/SideStore/SideStore/releases/download/0.6.2/SideStore.ipa',
+            localizedDescription: 'Official SideStore v0.6.2 release.',
+          },
+        ],
+      },
+      {
+        name: 'AltStore',
+        bundleIdentifier: 'com.rileytestut.AltStore',
+        developerName: 'Riley Testut',
+        subtitle: 'Classic AltStore iOS sideloading marketplace',
+        localizedDescription:
+          'Browse trusted repositories and install indie iOS apps & emulators like Delta.',
+        iconURL:
+          'https://user-images.githubusercontent.com/705880/65270980-1eb96f80-dad1-11e9-9367-78ccd25ceb02.png',
+        tintColor: '#0284c7',
+        versions: [
+          {
+            version: '2.3.4',
+            date: '2026-12-01',
+            size: 40617151,
+            downloadURL:
+              'https://cdn.altstore.io/file/altstore/apps/altstore/2_3_4.ipa',
+            localizedDescription: 'Official AltStore Classic release.',
+          },
+        ],
+      },
+      {
         name: 'LiveContainer',
         bundleIdentifier: 'com.kdt.livecontainer',
         developerName: 'khanhduytran0',
-        subtitle: 'Run unlimited unsigned apps inside 1 slot',
+        subtitle: 'Run unlimited apps inside 1 signed slot',
         localizedDescription:
-          'Bypass the 3-app free Apple ID limit by running apps inside LiveContainer on iOS.',
+          'Bypass the 3-app free Apple ID limit by launching multiple apps inside LiveContainer.',
+        iconURL:
+          'https://raw.githubusercontent.com/LiveContainer/LiveContainer/main/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png',
         tintColor: '#818cf8',
         versions: [
           {
             version: '3.2.0',
             date: '2026-12-01',
-            size: 8400000,
+            size: 4707271,
             downloadURL:
               'https://github.com/khanhduytran0/LiveContainer/releases/latest/download/LiveContainer.ipa',
             localizedDescription: 'Latest LiveContainer release for iOS.',
+          },
+        ],
+      },
+      {
+        name: 'StikDebug',
+        bundleIdentifier: 'com.stikdebug.StikDebug',
+        developerName: 'StephenDev0',
+        subtitle: 'On-device iOS JIT enabler for emulators & apps',
+        localizedDescription:
+          'Enable high-performance JIT compilation on iOS without a computer.',
+        iconURL:
+          'https://avatars.githubusercontent.com/u/228940138?s=200&v=4',
+        tintColor: '#10b981',
+        versions: [
+          {
+            version: '3.4.0',
+            date: '2026-12-01',
+            size: 17399661,
+            downloadURL:
+              'https://github.com/StikDebug/StikDebug/releases/download/3.4.0/StikDebug-3.4.0.ipa',
+            localizedDescription: 'Latest StikDebug on-device JIT utility.',
           },
         ],
       },
@@ -928,40 +1001,206 @@ app.post('/internal/repo/publish-snapshot', async (c) => {
   return c.json({ ok: true, bytes: rawBody.length });
 });
 
-// Zero-copy R2 streaming for official A7SHOP Repo `.ipa` downloads (with Range support)
-app.get('/repo/assets/:appUuid/app.ipa', async (c) => {
-  const appUuid = c.req.param('appUuid');
-  if (!UUID_REGEX.test(appUuid)) {
-    return c.text('Invalid app ID', 400);
+async function streamR2IpaWithRange(
+  c: {
+    env: EdgeEnv;
+    req: { header: (name: string) => string | undefined; method: string; raw: Request };
+    text: (body: string, status?: number) => Response;
+  },
+  key: string,
+  notFoundMessage: string,
+  cacheControl: string
+): Promise<Response> {
+  const rangeHeader = c.req.header('Range');
+  if (c.req.method === 'HEAD' && !rangeHeader) {
+    const headObj = await c.env.A7_BUCKET.head(key);
+    if (!headObj) {
+      return c.text(notFoundMessage, 404);
+    }
+    const headers = new Headers();
+    headObj.writeHttpMetadata(headers);
+    headers.set('Content-Type', 'application/octet-stream');
+    headers.set('Accept-Ranges', 'bytes');
+    headers.set('Cache-Control', cacheControl);
+    headers.set('ETag', headObj.httpEtag);
+    headers.set('Content-Length', String(headObj.size));
+    return new Response(null, { status: 200, headers });
   }
 
-  const rangeHeader = c.req.header('Range');
-  const obj = await c.env.A7_BUCKET.get(`repo/apps/${appUuid}/app.ipa`, {
+  const obj = await c.env.A7_BUCKET.get(key, {
     range: rangeHeader ? c.req.raw.headers : undefined,
   });
 
   if (!obj) {
-    return c.text('App package not found', 404);
+    return c.text(notFoundMessage, 404);
   }
 
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set('Content-Type', 'application/octet-stream');
   headers.set('Accept-Ranges', 'bytes');
-  headers.set('Cache-Control', 'public, max-age=3600');
+  headers.set('Cache-Control', cacheControl);
   headers.set('ETag', obj.httpEtag);
 
-  if (obj.range && 'offset' in obj.range && 'length' in obj.range) {
+  if (rangeHeader && obj.range && 'offset' in obj.range && 'length' in obj.range) {
     const start = obj.range.offset ?? 0;
     const length = obj.range.length ?? obj.size - start;
     const end = start + length - 1;
     headers.set('Content-Range', `bytes ${start}-${end}/${obj.size}`);
     headers.set('Content-Length', String(length));
-    return new Response(obj.body, { status: 206, headers });
+    return new Response(c.req.method === 'HEAD' ? null : obj.body, { status: 206, headers });
   }
 
   headers.set('Content-Length', String(obj.size));
-  return new Response(obj.body, { status: 200, headers });
+  return new Response(c.req.method === 'HEAD' ? null : obj.body, { status: 200, headers });
+}
+
+// Zero-copy R2 streaming for official A7SHOP Repo `.ipa` downloads (with Range support)
+app.on(['GET', 'HEAD'], '/repo/assets/:appUuid/app.ipa', async (c) => {
+  const appUuid = c.req.param('appUuid');
+  if (!UUID_REGEX.test(appUuid)) {
+    return c.text('Invalid app ID', 400);
+  }
+
+  return streamR2IpaWithRange(
+    c as never,
+    `repo/apps/${appUuid}/app.ipa`,
+    'App package not found',
+    'public, max-age=3600'
+  );
+});
+
+// Zero-copy R2 streaming for user-uploaded Free-mode `.ipa` files (with Range support)
+app.on(['GET', 'HEAD'], '/free/ipa/:token/:ipaId', async (c) => {
+  const token = c.req.param('token');
+  const rawIpaId = c.req.param('ipaId').replace(/\.ipa$/i, '');
+  if (!BRIDGE_TOKEN_REGEX.test(token) || !UUID_REGEX.test(rawIpaId)) {
+    return c.text('Invalid IPA path', 400);
+  }
+
+  return streamR2IpaWithRange(
+    c as never,
+    `free/uploads/${token}/${rawIpaId}.ipa`,
+    'Uploaded IPA expired or not found.',
+    'private, max-age=3600'
+  );
+});
+
+// Protected HMAC-signed streaming for Store Product `.ipa` & digital files (prevents unauthenticated scraping)
+async function verifyProductDownloadSignature(
+  secret: string | undefined,
+  assetUuid: string,
+  expStr: string | undefined,
+  sig: string | undefined
+): Promise<{ ok: true } | { ok: false; status: 400 | 403 | 410 | 500; error: string }> {
+  if (!secret) return { ok: false, status: 500, error: 'Signing secret unavailable.' };
+  if (!expStr || !sig) return { ok: false, status: 403, error: 'Authorization signature required.' };
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
+    return { ok: false, status: 410, error: 'Download link expired. Open Orders to refresh.' };
+  }
+  const valid = await verifyHmacSha256Hex(secret, `prodasset:${assetUuid}:${exp}`, sig);
+  if (!valid) return { ok: false, status: 403, error: 'Invalid asset signature.' };
+  return { ok: true };
+}
+
+app.on(['GET', 'HEAD'], '/products/protected/:assetUuid/app.ipa', async (c) => {
+  const assetUuid = c.req.param('assetUuid');
+  if (!UUID_REGEX.test(assetUuid)) {
+    return c.text('Invalid asset ID', 400);
+  }
+  const check = await verifyProductDownloadSignature(
+    c.env.HMAC_SECRET,
+    assetUuid,
+    c.req.query('exp'),
+    c.req.query('sig')
+  );
+  if (!check.ok) {
+    return c.text(check.error, check.status);
+  }
+
+  return streamR2IpaWithRange(
+    c as never,
+    `products/apps/${assetUuid}/app.ipa`,
+    'Product IPA not found.',
+    'private, no-store'
+  );
+});
+
+app.on(['GET', 'HEAD'], '/products/file/:assetUuid/:filename', async (c) => {
+  const assetUuid = c.req.param('assetUuid');
+  const rawName = c.req.param('filename').replace(/[^a-zA-Z0-9._-]/g, '_');
+  if (!UUID_REGEX.test(assetUuid) || !rawName) {
+    return c.text('Invalid file path', 400);
+  }
+  const check = await verifyProductDownloadSignature(
+    c.env.HMAC_SECRET,
+    assetUuid,
+    c.req.query('exp'),
+    c.req.query('sig')
+  );
+  if (!check.ok) {
+    return c.text(check.error, check.status);
+  }
+
+  const res = await streamR2IpaWithRange(
+    c as never,
+    `products/files/${assetUuid}/${rawName}`,
+    'Product file not found.',
+    'private, no-store'
+  );
+  if (c.req.query('dl') === '1' && res.status >= 200 && res.status < 300) {
+    res.headers.set('Content-Disposition', `attachment; filename="${rawName}"`);
+  }
+  return res;
+});
+
+// HMAC-protected streaming for Modular App Patcher assets (Base IPAs, Patched IPAs, Custom PNG Icons)
+app.on(['GET', 'HEAD'], '/patcher/asset', async (c) => {
+  const key = String(c.req.query('key') || '').trim();
+  const exp = c.req.query('exp');
+  const sig = c.req.query('sig');
+  if (!key || !exp || !sig) {
+    return c.text('Missing patcher asset signature parameters.', 400);
+  }
+  if (!key.startsWith('patcher/') || key.includes('..')) {
+    return c.text('Invalid patcher asset path.', 400);
+  }
+  const expNum = Number(exp);
+  if (!Number.isFinite(expNum) || expNum < Math.floor(Date.now() / 1000)) {
+    return c.text('Patcher asset link expired.', 410);
+  }
+  const valid = await verifyHmacSha256Hex(c.env.HMAC_SECRET, `patcher:${key}:${exp}`, sig);
+  if (!valid) {
+    return c.text('Invalid patcher asset signature.', 403);
+  }
+
+  if (key.toLowerCase().endsWith('.png')) {
+    if (c.req.method === 'HEAD') {
+      const head = await c.env.A7_BUCKET.head(key);
+      if (!head) return c.text('Icon not found', 404);
+      const h = new Headers();
+      h.set('Content-Type', 'image/png');
+      h.set('Content-Length', String(head.size));
+      h.set('Cache-Control', 'private, max-age=1800');
+      return new Response(null, { status: 200, headers: h });
+    }
+    const obj = await c.env.A7_BUCKET.get(key);
+    if (!obj) return c.text('Icon not found', 404);
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    headers.set('Content-Type', 'image/png');
+    headers.set('Content-Length', String(obj.size));
+    headers.set('Cache-Control', 'private, max-age=1800');
+    return new Response(obj.body, { status: 200, headers });
+  }
+
+  return streamR2IpaWithRange(
+    c as never,
+    key,
+    'Patcher IPA not found.',
+    'private, no-store'
+  );
 });
 
 // Zero-copy R2 streaming for official A7SHOP Repo app icons
@@ -1013,7 +1252,7 @@ tun:
 });
 
 app.get('/free/version.txt', () => {
-  return new Response('VERSION = "1.5.1"\n', {
+  return new Response('VERSION = "1.5.5"\n', {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1024,13 +1263,24 @@ app.get('/free/version.txt', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 5d. A7PASS INVISIBLE DAEMON RELAY (`/bridge/session/:token/*`)
+// 5d. A7PASS ON-DEMAND TASK RELAY (`/bridge/session/:token/*`)
 //     Strongly-consistent R2-backed command & live-status relay (NO KV!).
-//     Bridges `a7store daemon` running silently in a-Shell mini <-> Telegram Mini App
+//     Bridges `a7store` running on-demand via Shortcuts <-> Telegram Mini App
 //     over pure HTTPS, bypassing iOS WKWebView `http://127.0.0.1` Mixed Content/ATS.
 // ---------------------------------------------------------------------------
 const BRIDGE_TOKEN_REGEX = /^[0-9a-f]{24,64}$/i;
-const ALLOWED_BRIDGE_ACTIONS = new Set(['install_url', 'refresh_all', 'delete', 'ping', 'stop']);
+const BRIDGE_RUNNING_STALE_MS = 25000;
+const BRIDGE_CMD_TTL_MS = 120000;
+const ALLOWED_BRIDGE_ACTIONS = new Set([
+  'install_url',
+  'lc_patch_app',
+  'refresh_all',
+  'delete',
+  'sync',
+  'answer',
+  'ping',
+  'stop',
+]);
 
 function buildBridgeCorsHeaders(originHeader: string | undefined): Record<string, string> {
   const origin =
@@ -1082,7 +1332,7 @@ app.post('/bridge/session/:token/state', async (c) => {
   return c.json({ ok: true }, 200, { 'Cache-Control': 'no-store' });
 });
 
-// Mini App polls live daemon status, progress bar, and installed apps list from R2
+// Mini App polls live runner status, progress bar, and installed apps list from R2
 app.get('/bridge/session/:token/state', async (c) => {
   const cors = buildBridgeCorsHeaders(c.req.header('Origin'));
   const token = c.req.param('token');
@@ -1092,27 +1342,67 @@ app.get('/bridge/session/:token/state', async (c) => {
 
   const obj = await c.env.A7_BUCKET.get(`bridge/sessions/${token}/state.json`);
   if (!obj) {
-    return c.json({ connected: false, status: 'offline' }, 200, cors);
+    return c.json(
+      { connected: false, running: false, ready: false, status: 'idle', task: null, question: null },
+      200,
+      cors
+    );
   }
 
   const state = await obj.json<Record<string, unknown>>();
   const updatedAt = Number(state.serverUpdatedAt || 0);
   const ageMs = Date.now() - updatedAt;
-  const stale = !Number.isFinite(updatedAt) || ageMs > 30000;
-  const rawStatus = String(state.status || 'online');
+  const rawStatus = String(state.status || 'idle');
+  const isRunningRaw =
+    rawStatus === 'running' ||
+    rawStatus === 'busy' ||
+    rawStatus === 'installing_engine' ||
+    rawStatus === 'online';
+  const staleRunning = isRunningRaw && (!Number.isFinite(updatedAt) || ageMs > BRIDGE_RUNNING_STALE_MS);
+  const running = isRunningRaw && !staleRunning;
+  const ready = Boolean(
+    !staleRunning && rawStatus !== 'needs_setup' && state.paired && state.signedIn
+  );
+  const rawTask =
+    state.task && typeof state.task === 'object'
+      ? (state.task as Record<string, unknown>)
+      : null;
+
+  if (staleRunning) {
+    return c.json(
+      {
+        ...state,
+        connected: false,
+        running: false,
+        ready,
+        status: 'error',
+        message: 'Background task interrupted on iPhone. Please retry.',
+        task: rawTask
+          ? {
+              ...rawTask,
+              done: true,
+              error:
+                (typeof rawTask.error === 'string' && rawTask.error) ||
+                'Background task interrupted on iPhone.',
+            }
+          : null,
+        question: null,
+        ageMs,
+      },
+      200,
+      cors
+    );
+  }
 
   return c.json(
     {
       ...state,
-      connected:
-        !stale &&
-        rawStatus !== 'offline' &&
-        rawStatus !== 'error' &&
-        rawStatus !== 'needs_setup',
-      status:
-        stale && rawStatus !== 'needs_setup' && rawStatus !== 'error'
-          ? 'offline'
-          : rawStatus,
+      connected: running,
+      running,
+      ready,
+      status: rawStatus,
+      task: rawTask,
+      question: running ? (state.question ?? null) : null,
       ageMs,
     },
     200,
@@ -1120,7 +1410,7 @@ app.get('/bridge/session/:token/state', async (c) => {
   );
 });
 
-// Mini App queues a command (install_url / refresh_all / delete / stop) for the background daemon
+// Mini App queues a command (install_url / refresh_all / delete / sync / answer / stop) for A7Pass runner
 app.post('/bridge/session/:token/cmd', async (c) => {
   const cors = buildBridgeCorsHeaders(c.req.header('Origin'));
   const token = c.req.param('token');
@@ -1134,6 +1424,17 @@ app.post('/bridge/session/:token/cmd', async (c) => {
     url?: string;
     name?: string;
     bundleId?: string;
+    platformSlug?: string;
+    bundleAliases?: string[];
+    tweakUrls?: Array<{ url: string; filename: string }>;
+    liveContainerIpaUrl?: string;
+    forceReinstall?: boolean;
+    customName?: string;
+    customIconUrl?: string;
+    cloneMode?: boolean;
+    removeExtensions?: boolean;
+    questionId?: number | string;
+    value?: unknown;
   };
   try {
     body = await c.req.json();
@@ -1153,12 +1454,52 @@ app.post('/bridge/session/:token/cmd', async (c) => {
     }
   }
 
+  const sanitizedTweaks = Array.isArray(body.tweakUrls)
+    ? body.tweakUrls
+        .slice(0, 10)
+        .filter(
+          (t) =>
+            t &&
+            typeof t.url === 'string' &&
+            t.url.trim().startsWith('https://') &&
+            typeof t.filename === 'string'
+        )
+        .map((t) => ({
+          url: t.url.trim().slice(0, 1200),
+          filename: t.filename.trim().slice(0, 100),
+        }))
+    : undefined;
+
   const cmd = {
     id: String(body.id || crypto.randomUUID()),
     action,
-    url: typeof body.url === 'string' ? body.url.trim().slice(0, 1000) : undefined,
+    url: typeof body.url === 'string' ? body.url.trim().slice(0, 1200) : undefined,
     name: typeof body.name === 'string' ? body.name.trim().slice(0, 120) : undefined,
     bundleId: typeof body.bundleId === 'string' ? body.bundleId.trim().slice(0, 180) : undefined,
+    platformSlug:
+      typeof body.platformSlug === 'string' ? body.platformSlug.trim().slice(0, 60) : undefined,
+    bundleAliases: Array.isArray(body.bundleAliases)
+      ? body.bundleAliases
+          .filter((s) => typeof s === 'string')
+          .slice(0, 8)
+          .map((s) => s.trim().slice(0, 180))
+      : undefined,
+    tweakUrls: sanitizedTweaks,
+    liveContainerIpaUrl:
+      typeof body.liveContainerIpaUrl === 'string' &&
+      body.liveContainerIpaUrl.trim().startsWith('https://')
+        ? body.liveContainerIpaUrl.trim().slice(0, 1200)
+        : undefined,
+    forceReinstall: typeof body.forceReinstall === 'boolean' ? body.forceReinstall : undefined,
+    customName: typeof body.customName === 'string' ? body.customName.trim().slice(0, 60) : undefined,
+    customIconUrl:
+      typeof body.customIconUrl === 'string' && body.customIconUrl.trim().startsWith('https://')
+        ? body.customIconUrl.trim().slice(0, 1200)
+        : undefined,
+    cloneMode: typeof body.cloneMode === 'boolean' ? body.cloneMode : undefined,
+    removeExtensions: typeof body.removeExtensions === 'boolean' ? body.removeExtensions : undefined,
+    questionId: body.questionId,
+    value: body.value,
     createdAt: Date.now(),
   };
 
@@ -1176,18 +1517,88 @@ app.get('/bridge/session/:token/next', async (c) => {
     return c.json({ error: 'Invalid session token' }, 400);
   }
 
-  const key = `bridge/sessions/${token}/cmd.json`;
-  const obj = await c.env.A7_BUCKET.get(key);
+  const cmdKey = `bridge/sessions/${token}/cmd.json`;
+  const [obj, clientObj] = await Promise.all([
+    c.env.A7_BUCKET.get(cmdKey),
+    c.env.A7_BUCKET.get(`bridge/sessions/${token}/client.json`),
+  ]);
+
+  let clientIdleSec: number | null = null;
+  if (clientObj) {
+    const clientData = await clientObj.json<{ clientAt?: number }>().catch(() => null);
+    if (clientData && typeof clientData.clientAt === 'number') {
+      clientIdleSec = Math.max(0, Math.round((Date.now() - clientData.clientAt) / 1000));
+    }
+  }
+
   if (!obj) {
-    return c.json({ hasCommand: false }, 200, { 'Cache-Control': 'no-store' });
+    return c.json({ hasCommand: false, clientIdleSec }, 200, { 'Cache-Control': 'no-store' });
   }
 
   const command = await obj.json<Record<string, unknown>>();
-  await c.env.A7_BUCKET.delete(key);
-  return c.json({ hasCommand: true, command }, 200, { 'Cache-Control': 'no-store' });
+  await c.env.A7_BUCKET.delete(cmdKey);
+
+  const createdAt = Number(command.createdAt || 0);
+  if (Number.isFinite(createdAt) && createdAt > 0 && Date.now() - createdAt > BRIDGE_CMD_TTL_MS) {
+    return c.json({ hasCommand: false, expired: true, clientIdleSec }, 200, {
+      'Cache-Control': 'no-store',
+    });
+  }
+
+  return c.json({ hasCommand: true, command, clientIdleSec }, 200, {
+    'Cache-Control': 'no-store',
+  });
 });
 
-// Daemon cleans up session files from R2 upon graceful exit / 10m idle shutdown
+// Mini App requests a temporary R2 upload URL for Free-mode local `.ipa` installation
+app.post('/bridge/session/:token/ipa/presign', async (c) => {
+  const cors = buildBridgeCorsHeaders(c.req.header('Origin'));
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.json({ error: 'Invalid session token' }, 400, cors);
+  }
+  if (!c.env.HMAC_SECRET) {
+    return c.json({ error: 'Signing secret is not configured.' }, 500, cors);
+  }
+
+  let body: { filename?: string; fileSizeBytes?: number };
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: 'Invalid JSON body' }, 400, cors);
+  }
+
+  const filename = String(body.filename || 'App.ipa').trim();
+  const fileSizeBytes = Number(body.fileSizeBytes || 0);
+  if (!filename.toLowerCase().endsWith('.ipa')) {
+    return c.json({ error: 'File must end with .ipa' }, 400, cors);
+  }
+  const maxFreeIpaBytes = 500 * 1024 * 1024;
+  if (!Number.isFinite(fileSizeBytes) || fileSizeBytes <= 0 || fileSizeBytes > maxFreeIpaBytes) {
+    return c.json({ error: 'IPA file size must be between 1 byte and 500 MB.' }, 400, cors);
+  }
+
+  const ipaId = crypto.randomUUID();
+  const key = `free/uploads/${token}/${ipaId}.ipa`;
+  const exp = Math.floor(Date.now() / 1000) + 1800;
+  const sig = await signHmacSha256Hex(c.env.HMAC_SECRET, `upload:${key}:${exp}`);
+  const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+
+  return c.json(
+    {
+      ok: true,
+      ipaId,
+      uploadUrl:
+        `${base}/upload/direct?key=${encodeURIComponent(key)}` +
+        `&exp=${exp}&sig=${encodeURIComponent(sig)}`,
+      downloadUrl: `${base}/free/ipa/${token}/${ipaId}.ipa`,
+    },
+    200,
+    cors
+  );
+});
+
+// Daemon cleans up session files from R2 upon graceful exit / idle shutdown
 app.delete('/bridge/session/:token', async (c) => {
   const token = c.req.param('token');
   if (!BRIDGE_TOKEN_REGEX.test(token)) {
@@ -1197,6 +1608,7 @@ app.delete('/bridge/session/:token', async (c) => {
   await Promise.all([
     c.env.A7_BUCKET.delete(`bridge/sessions/${token}/state.json`),
     c.env.A7_BUCKET.delete(`bridge/sessions/${token}/cmd.json`),
+    c.env.A7_BUCKET.delete(`bridge/sessions/${token}/client.json`),
   ]);
 
   return c.json({ ok: true, cleaned: true }, 200, { 'Cache-Control': 'no-store' });
@@ -1271,38 +1683,53 @@ app.get('/free/launch', (c) => {
 
   return c.html(
     buildBridgeLaunchHtml({
-      title: `A7Pass — ${label}`,
-      subtitle: 'Tap Open when iOS asks to connect Clash Mi VPN and run A7Pass Engine automatically.',
-      buttonLabel: `Launch ${label} Now`,
+      title: `A7 Pass — ${label}`,
+      subtitle: 'Tap Open to start A7Pass on your iPhone. It finishes automatically when done.',
+      buttonLabel: `Launch ${label}`,
       deepLink,
       botUsername,
       secondaryHref: 'https://apps.apple.com/app/a-shell-mini/id1543537943',
-      secondaryLabel: 'Missing a-Shell mini? Install Free on App Store',
-      hint: `Requires "${shortcutName}" in Apple Shortcuts (tip: use "Execute Long Command" to run silently in background without opening the terminal window).`,
+      secondaryLabel: 'Missing a-Shell mini? Install on App Store',
+      hint: `Uses "${shortcutName}" in Apple Shortcuts. Keep Wi-Fi on and return to @${botUsername}.`,
     })
   );
 });
 
-function buildBootPythonScript(token: string, edgeBase: string): string {
-  return `import json, os, sys, tarfile, time, urllib.request
+function buildBootPythonScript(
+  token: string,
+  edgeBase: string,
+  initialCmd: Record<string, unknown> | null = null
+): string {
+  return `import json, os, subprocess, sys, tarfile, time, urllib.error, urllib.request
 
+UA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 token = ${JSON.stringify(token)} or (sys.argv[1].strip() if len(sys.argv) > 1 else "")
 edge = (${JSON.stringify(edgeBase)} or (sys.argv[2].strip() if len(sys.argv) > 2 else "")).rstrip("/")
 state_url = edge + "/bridge/session/" + token + "/state"
+EMBEDDED_CMD = ${JSON.stringify(initialCmd)}
+
+def tick(pct, text):
+    if os.environ.get("TERM_PROGRAM") != "a-Shell":
+        return
+    try:
+        done = max(1000, min(int(pct) * 1000, 99000))
+        subprocess.run(["progress", f"{done}/100000"] + text.split()[:12], capture_output=True, timeout=2)
+    except Exception:
+        pass
 
 def report(payload):
     if len(token) < 24:
         return
     data = json.dumps(payload).encode("utf-8")
-    for wait in (1.2, 0):
+    for wait in (1.0, 0):
         try:
             req = urllib.request.Request(
                 state_url,
                 data=data,
-                headers={"Content-Type": "application/json", "User-Agent": "A7Store-Boot/1.5.1"},
+                headers={"Content-Type": "application/json", "User-Agent": UA, "Accept": "*/*"},
                 method="POST",
             )
-            urllib.request.urlopen(req, timeout=8).read()
+            urllib.request.urlopen(req, timeout=6).read()
             return
         except Exception:
             if wait:
@@ -1330,7 +1757,6 @@ def wipe(path):
 try:
     if len(token) < 24:
         raise RuntimeError("Missing bridge session token")
-    report({"status": "installing_engine", "version": "1.5.1", "message": "Waking A7Store engine on iPhone..."})
     base = os.path.expanduser("~")
     docs = os.path.join(base, "Documents")
     if not os.path.isdir(docs):
@@ -1338,24 +1764,38 @@ try:
     home_dir = os.path.join(docs, ".baristore")
     app_dir = os.path.join(home_dir, "app")
     bin_dir = os.path.join(docs, "bin")
-    marker = os.path.join(home_dir, "v151")
+    marker = os.path.join(home_dir, "v155")
     need_install = not os.path.isfile(marker) or not os.path.isfile(os.path.join(app_dir, "baristore", "daemon.py"))
 
+    boot_pct = 2
     if need_install:
-        report({"status": "installing_engine", "version": "1.5.1", "message": "Installing A7Store v1.5.1..."})
+        tick(5, "Downloading A7Store v1.5.5...")
+        report({"status": "installing_engine", "version": "1.5.5", "message": "Downloading A7Store v1.5.5..."})
         work = os.path.join(home_dir, "install")
         wipe(work)
         os.makedirs(work, exist_ok=True)
         os.makedirs(bin_dir, exist_ok=True)
         tgz = os.path.join(work, "a7store.tar.gz")
+        tar_url = edge + "/free/a7store.tar.gz"
         for wait in (1.2, 0):
             try:
-                urllib.request.urlretrieve(edge + "/free/a7store.tar.gz", tgz)
+                req = urllib.request.Request(
+                    tar_url,
+                    headers={"User-Agent": UA, "Accept": "*/*"},
+                    method="GET",
+                )
+                with urllib.request.urlopen(req, timeout=30) as resp, open(tgz, "wb") as out:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        out.write(chunk)
                 break
             except Exception:
                 if not wait:
                     raise
                 time.sleep(wait)
+        tick(15, "Installing A7Store v1.5.5...")
         with tarfile.open(tgz, "r:gz") as tf:
             tf.extractall(work)
         src = None
@@ -1381,29 +1821,58 @@ try:
                 pass
         wipe(work)
         with open(marker, "wb") as f:
-            f.write(b"1.5.1\\n")
+            f.write(b"1.5.5\\n")
+        boot_pct = 24
+        tick(24, "Starting A7Pass...")
+    else:
+        tick(2, "Starting A7Pass...")
+
+    os.environ["A7PASS_BOOT_PCT"] = str(boot_pct)
+    if EMBEDDED_CMD:
+        os.environ["A7PASS_CMD_JSON"] = json.dumps(EMBEDDED_CMD)
 
     if app_dir not in sys.path:
         sys.path.insert(0, app_dir)
     from baristore import main as bs_main
     rc = bs_main.main(["daemon", token, edge])
     if rc:
-        report({"status": "error", "version": "1.5.1", "message": "Daemon exited with code " + str(rc)})
+        report({"status": "error", "version": "1.5.5", "message": "Runner exited with code " + str(rc)})
     sys.exit(rc or 0)
+except urllib.error.HTTPError as e:
+    msg = f"HTTP {e.code} on {e.geturl()}"
+    report({"status": "error", "version": "1.5.5", "message": msg})
+    print("A7Pass bootstrap error:", msg)
+    sys.exit(1)
 except Exception as exc:
-    report({"status": "error", "version": "1.5.1", "message": str(exc)})
+    report({"status": "error", "version": "1.5.5", "message": str(exc)})
     print("A7Pass bootstrap error:", exc)
     sys.exit(1)
 `;
 }
 
-app.get('/free/boot/:token', (c) => {
+app.get('/free/boot/:token', async (c) => {
   const token = c.req.param('token');
   if (!BRIDGE_TOKEN_REGEX.test(token)) {
     return c.text('Invalid session token', 400);
   }
   const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
-  return new Response(buildBootPythonScript(token, base), {
+  let initialCmd: Record<string, unknown> | null = null;
+  const cmdKey = `bridge/sessions/${token}/cmd.json`;
+  const cmdObj = await c.env.A7_BUCKET.get(cmdKey);
+  if (cmdObj) {
+    const parsed = await cmdObj.json<Record<string, unknown>>().catch(() => null);
+    const createdAt = Number(parsed?.createdAt || 0);
+    const action = String(parsed?.action || '');
+    if (
+      parsed &&
+      action !== 'answer' &&
+      (!Number.isFinite(createdAt) || createdAt <= 0 || Date.now() - createdAt <= BRIDGE_CMD_TTL_MS)
+    ) {
+      initialCmd = parsed;
+      await c.env.A7_BUCKET.delete(cmdKey);
+    }
+  }
+  return new Response(buildBootPythonScript(token, base, initialCmd), {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1417,7 +1886,7 @@ app.get('/free/boot.py', (c) => {
   const defaultBase = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
   const queryToken = String(c.req.query('token') || '').trim();
   const safeToken = BRIDGE_TOKEN_REGEX.test(queryToken) ? queryToken : '';
-  return new Response(buildBootPythonScript(safeToken, defaultBase), {
+  return new Response(buildBootPythonScript(safeToken, defaultBase, null), {
     status: 200,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -1484,8 +1953,8 @@ fi
 if [ "$ok" = 1 ]; then
   rm -rf "$APP.old"
   [ -d "$APP" ] && mv "$APP" "$APP.old"
-  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore" "$DOCS/.baristore/v150" "$DOCS/.baristore/v151"
-  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" && touch "$DOCS/.baristore/v151" || ok=0
+  rm -f "$DOCS/bin/a7store" "$DOCS/bin/baristore" "$DOCS/.baristore/v150" "$DOCS/.baristore/v151" "$DOCS/.baristore/v152" "$DOCS/.baristore/v153" "$DOCS/.baristore/v154" "$DOCS/.baristore/v155"
+  mkdir -p "$APP" && mv "$SRC" "$APP/baristore" && cp "$APP/baristore/command.py" "$DOCS/bin/a7store" && cp "$APP/baristore/command.py" "$DOCS/bin/baristore" && chmod 755 "$DOCS/bin/a7store" "$DOCS/bin/baristore" && touch "$DOCS/.baristore/v155" || ok=0
   if [ "$ok" = 1 ]; then
     rm -rf "$APP.old"
   else
@@ -1498,8 +1967,8 @@ if [ "$ok" = 1 ]; then
   python3 "$DOCS/bin/a7store" --version
   echo ""
   echo "========================================================"
-  echo " A7Store v1.5.1 Ready! (Invisible Daemon + A7SHOP Repo)"
-  echo " Return to @A7Pass_bot in Telegram & tap Connect Engine."
+  echo " A7Store v1.5.5 Ready! (LiveContainer Deep Patcher)"
+  echo " Return to @A7Pass_bot in Telegram."
   echo "========================================================"
 fi
 `;

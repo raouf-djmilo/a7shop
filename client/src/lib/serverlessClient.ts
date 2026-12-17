@@ -8,14 +8,19 @@
 import type {
   AdminStats,
   BootstrapApp,
+  BotVaultFile,
   CertOrderRecord,
   CertSource,
   CertSupplier,
   CuratedRepo,
   OcspCheckResult,
   OrderRecord,
+  PatcherPlatform,
+  PatcherTweak,
+  PatcherTweakCategory,
   Product,
   ProductCategory,
+  ProductMetadata,
   PromoCodeRecord,
   PromoValidationResult,
   ReferralStats,
@@ -193,6 +198,7 @@ export interface EndpointContracts {
     output: {
       stats: AdminStats;
       recentJobs: SigningJob[];
+      products?: Product[];
     };
   };
   adminCreateProduct: {
@@ -202,11 +208,64 @@ export interface EndpointContracts {
       description: string;
       category: ProductCategory;
       badge?: string;
+      iconUrl?: string | null;
       priceStars: number;
       priceUsdCents: number;
-      fulfillmentType: 'local_stock' | 'supplier_api' | 'ios_cert_queue';
+      fulfillmentType: 'local_stock' | 'supplier_api' | 'ios_cert_queue' | 'digital_asset';
+      metadata?: ProductMetadata;
+      initialKeys?: string[];
     };
     output: { product: Product };
+  };
+  adminManageProduct: {
+    input: {
+      productId: number;
+      isActive?: boolean;
+      priceStars?: number;
+      title?: string;
+      subtitle?: string;
+      description?: string;
+      iconUrl?: string | null;
+      metadata?: ProductMetadata;
+    };
+    output: { ok: boolean; product: Product | null };
+  };
+  adminListBotFiles: {
+    input: Record<string, never>;
+    output: { files: BotVaultFile[] };
+  };
+  claimFreeProduct: {
+    input: { productId: number; promoCode?: string; quantity?: number };
+    output: { ok: boolean; order: OrderRecord };
+  };
+  resendOrderAsset: {
+    input: { orderId: number };
+    output: { ok: boolean; orderId: number };
+  };
+  adminManageProductAsset: {
+    input: {
+      kind: 'ipa' | 'file' | 'document';
+      filename: string;
+      fileSizeBytes: number;
+    };
+    output: {
+      assetUuid: string;
+      r2Key: string;
+      safeFilename: string;
+      uploadUrl: string;
+      maxBytes: number;
+    };
+  };
+  getOrderInstallUrl: {
+    input: {
+      orderId: number;
+      action?: 'install' | 'download';
+    };
+    output: {
+      url: string;
+      fileName: string;
+      deliveryMode: string;
+    };
   };
   adminBulkImportKeys: {
     input: {
@@ -317,6 +376,88 @@ export interface EndpointContracts {
       referralThreshold: number;
       topReferrers: TopReferrer[];
       referralSummary: ReferralSummary;
+    };
+  };
+  getPatcherCatalog: {
+    input: Record<string, never>;
+    output: {
+      platforms: PatcherPlatform[];
+      isAdmin?: boolean;
+    };
+  };
+  adminManagePatcher: {
+    input: {
+      action:
+        | 'list'
+        | 'presignBaseIpa'
+        | 'savePlatform'
+        | 'presignTweak'
+        | 'createTweak'
+        | 'toggleTweak'
+        | 'deleteTweak';
+      platformSlug?: string;
+      filename?: string;
+      fileSizeBytes?: number;
+      baseIpaR2Key?: string | null;
+      baseIpaUrl?: string | null;
+      baseVersion?: string | null;
+      baseSizeBytes?: number;
+      iconUrl?: string | null;
+      isActive?: boolean;
+      highBanRisk?: boolean;
+      riskNote?: string | null;
+      tweakId?: number;
+      name?: string;
+      description?: string;
+      category?: PatcherTweakCategory;
+      tweakR2Key?: string;
+      tweakFilename?: string;
+      tweakSizeBytes?: number;
+      version?: string;
+      defaultEnabled?: boolean;
+    };
+    output: {
+      platforms?: PatcherPlatform[];
+      tweak?: PatcherTweak;
+      uploadUrl?: string;
+      r2Key?: string;
+      safeFilename?: string;
+      maxBytes?: number;
+    };
+  };
+  buildPatchedApp: {
+    input: {
+      action?: 'presignIcon' | 'build';
+      fileSizeBytes?: number;
+      platformSlug?: string;
+      tweakIds?: number[];
+      customAppName?: string;
+      customIconR2Key?: string | null;
+      cloneMode?: boolean;
+      installMode?: 'livecontainer' | 'free' | 'cloud';
+      vaultCertId?: number;
+    };
+    output: {
+      // presignIcon response
+      r2Key?: string;
+      uploadUrl?: string;
+      iconUrl?: string;
+      // livecontainer / free build response
+      mode?: 'livecontainer' | 'free' | 'cloud';
+      platformSlug?: string;
+      bundleId?: string;
+      bundleAliases?: string[];
+      displayName?: string;
+      ipaUrl?: string;
+      tweakUrls?: Array<{ url: string; filename: string }>;
+      liveContainerIpaUrl?: string;
+      customName?: string;
+      customIconUrl?: string;
+      cloneMode?: boolean;
+      appliedTweaks?: string[];
+      // cloud build response
+      async?: boolean;
+      job?: SigningJob;
     };
   };
 }

@@ -31,6 +31,8 @@ pub struct SignJobRequest {
     #[serde(default)]
     pub custom_bundle_id: Option<String>,
     #[serde(default)]
+    pub custom_icon_key: Option<String>,
+    #[serde(default)]
     pub bundle_version: Option<String>,
     #[serde(default)]
     pub tweak_keys: Vec<String>,
@@ -230,21 +232,14 @@ async fn run_signing_pipeline(state: AppState, req: SignJobRequest) -> SignJobSt
         }
     }
 
-    // Stream optional `.dylib`/`.deb` tweaks
-    let mut local_tweaks: Vec<PathBuf> = Vec::with_capacity(req.tweak_keys.len());
-    for (idx, key) in req.tweak_keys.iter().take(10).enumerate() {
-        let ext = if key.to_lowercase().ends_with(".deb") {
-            "deb"
-        } else {
-            "dylib"
-        };
-        let dest = workdir.path().join(format!("tweak_{idx}.{ext}"));
-        if let Err(err) = state.r2.stream_to_file(key, &dest).await {
-            tracing::error!(job = %job_uuid, %key, error = %err, "Failed to stream tweak");
-            return make_failed_record(&job_uuid, err.to_string());
+    // Stream optional `.dylib`/`.deb` tweaks (automatically extracting `.dylib` from `.deb` packages)
+    let local_tweaks = match prepare_tweaks(&state, workdir.path(), &req.tweak_keys).await {
+        Ok(list) => list,
+        Err(err) => {
+            tracing::error!(job = %job_uuid, error = %err, "Failed to prepare tweaks");
+            return make_failed_record(&job_uuid, err);
         }
-        local_tweaks.push(dest);
-    }
+    };
 
     // 4. Invoke `zsign` (use compression level 6 for faster CPU & lower RAM on 0.1 vCPU)
     let mut cmd = Command::new(&state.config.zsign_bin);
@@ -492,4 +487,256 @@ fn build_manifest_plist(
         version = escape_xml(bundle_version),
         title = escape_xml(title),
     )
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchJobRequest {
+    pub job_uuid: String,
+    #[serde(default)]
+    pub input_ipa_key: Option<String>,
+    #[serde(default)]
+    pub source_ipa_url: Option<String>,
+    #[serde(default)]
+    pub custom_app_name: Option<String>,
+    #[serde(default)]
+    pub custom_icon_key: Option<String>,
+    #[serde(default)]
+    pub tweak_keys: Vec<String>,
+}
+
+/// POST /v1/patch
+/// Injects modular `.dylib` / `.deb` tweaks into a Base IPA using `zsign -a` (ad-hoc)
+/// and uploads the patched `.ipa` to R2 (`patcher/builds/<jobUuid>.ipa`) for A7Pass Free installs.
+pub async fn handle_patch_job(
+    State(state): State<AppState>,
+    Json(req): Json<PatchJobRequest>,
+) -> impl IntoResponse {
+    if uuid::Uuid::parse_str(&req.job_uuid).is_err() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "jobUuid must be a valid UUID" })),
+        )
+            .into_response();
+    }
+
+    let Ok(_permit) = state.concurrency_limiter.clone().acquire_owned().await else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "Patcher engine is shutting down" })),
+        )
+            .into_response();
+    };
+
+    let Ok(workdir) = TempDir::with_prefix(format!("a7patch-{}-", &req.job_uuid[..8])) else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": "Failed to allocate temp directory" })),
+        )
+            .into_response();
+    };
+
+    let input_ipa = workdir.path().join("base.ipa");
+    let output_ipa = workdir.path().join("patched.ipa");
+    let max_ipa_bytes = state.config.max_ipa_bytes;
+
+    if let Some(remote_url) = req.source_ipa_url.as_deref().filter(|u| !u.trim().is_empty()) {
+        if let Err(err) = stream_remote_ipa(&state.http, remote_url, &input_ipa, max_ipa_bytes).await {
+            return (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))).into_response();
+        }
+    } else if let Some(r2_key) = req.input_ipa_key.as_deref().filter(|k| !k.trim().is_empty()) {
+        if let Err(err) = state.r2.stream_to_file(r2_key, &input_ipa).await {
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "error": format!("Failed downloading base IPA: {err}") })),
+            )
+                .into_response();
+        }
+    } else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "error": "Provide either inputIpaKey or sourceIpaUrl" })),
+        )
+            .into_response();
+    }
+
+    let local_tweaks = match prepare_tweaks(&state, workdir.path(), &req.tweak_keys).await {
+        Ok(list) => list,
+        Err(err) => {
+            return (StatusCode::BAD_REQUEST, Json(json!({ "error": err }))).into_response();
+        }
+    };
+
+    let mut cmd = Command::new(&state.config.zsign_bin);
+    cmd.arg("-a")
+        .arg("-o")
+        .arg(&output_ipa)
+        .arg("-z")
+        .arg("6");
+    if let Some(name) = req.custom_app_name.as_deref().filter(|s| !s.trim().is_empty()) {
+        cmd.arg("-n").arg(name.trim());
+    }
+    for tweak in &local_tweaks {
+        cmd.arg("-l").arg(tweak);
+    }
+    cmd.arg(&input_ipa);
+
+    let out = match cmd.output().await {
+        Ok(o) => o,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("zsign patch invocation failed: {err}") })),
+            )
+                .into_response();
+        }
+    };
+    let _ = tokio::fs::remove_file(&input_ipa).await;
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let snippet: String = stderr.chars().take(240).collect();
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "error": if snippet.trim().is_empty() {
+                    "Tweak injection failed during IPA patching.".to_string()
+                } else {
+                    format!("Tweak injection failed: {}", snippet.trim())
+                }
+            })),
+        )
+            .into_response();
+    }
+
+    let patched_key = format!("patcher/builds/{}.ipa", req.job_uuid);
+    if let Err(err) = state
+        .r2
+        .upload_file(&patched_key, &output_ipa, "application/octet-stream")
+        .await
+    {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("Failed uploading patched IPA: {err}") })),
+        )
+            .into_response();
+    }
+
+    drop(workdir);
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "jobUuid": req.job_uuid,
+            "patchedIpaKey": patched_key,
+        })),
+    )
+        .into_response()
+}
+
+async fn prepare_tweaks(
+    state: &AppState,
+    workdir: &Path,
+    tweak_keys: &[String],
+) -> Result<Vec<PathBuf>, String> {
+    let mut resolved = Vec::new();
+    for (idx, key) in tweak_keys.iter().take(10).enumerate() {
+        let lower = key.to_lowercase();
+        let ext = if lower.ends_with(".deb") { "deb" } else { "dylib" };
+        let dest = workdir.join(format!("tweak_{idx}.{ext}"));
+        state
+            .r2
+            .stream_to_file(key, &dest)
+            .await
+            .map_err(|e| format!("Failed downloading tweak {key}: {e}"))?;
+
+        if ext == "deb" {
+            let extracted = extract_deb_dylibs(&dest, workdir, idx).await?;
+            resolved.extend(extracted);
+        } else {
+            resolved.push(dest);
+        }
+    }
+    Ok(resolved)
+}
+
+async fn extract_deb_dylibs(
+    deb_path: &Path,
+    workdir: &Path,
+    idx: usize,
+) -> Result<Vec<PathBuf>, String> {
+    let unpack_dir = workdir.join(format!("deb_{idx}"));
+    tokio::fs::create_dir_all(&unpack_dir)
+        .await
+        .map_err(|e| format!("Failed creating deb temp dir: {e}"))?;
+
+    let ar_out = Command::new("ar")
+        .arg("x")
+        .arg(deb_path)
+        .current_dir(&unpack_dir)
+        .output()
+        .await
+        .map_err(|e| format!("Failed running ar on .deb package: {e}"))?;
+    if !ar_out.status.success() {
+        return Err("Invalid .deb tweak package (ar extraction failed).".to_string());
+    }
+
+    let data_dir = unpack_dir.join("data");
+    tokio::fs::create_dir_all(&data_dir)
+        .await
+        .map_err(|e| format!("Failed creating deb data dir: {e}"))?;
+
+    let mut entries = tokio::fs::read_dir(&unpack_dir)
+        .await
+        .map_err(|e| format!("Failed reading deb dir: {e}"))?;
+    let mut data_archive: Option<PathBuf> = None;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with("data.tar") {
+            data_archive = Some(entry.path());
+            break;
+        }
+    }
+
+    let Some(archive) = data_archive else {
+        return Err("Invalid .deb tweak package (missing data.tar.*).".to_string());
+    };
+
+    let tar_out = Command::new("tar")
+        .arg("-xf")
+        .arg(&archive)
+        .arg("-C")
+        .arg(&data_dir)
+        .output()
+        .await
+        .map_err(|e| format!("Failed extracting data.tar from .deb: {e}"))?;
+    if !tar_out.status.success() {
+        return Err("Could not unpack data.tar inside .deb tweak package.".to_string());
+    }
+
+    let mut dylibs = Vec::new();
+    let mut stack = vec![data_dir];
+    while let Some(dir) = stack.pop() {
+        let mut rd = match tokio::fs::read_dir(&dir).await {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        while let Ok(Some(entry)) = rd.next_entry().await {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .extension()
+                .and_then(|s| s.to_str())
+                .is_some_and(|e| e.eq_ignore_ascii_case("dylib"))
+            {
+                dylibs.push(p);
+            }
+        }
+    }
+
+    if dylibs.is_empty() {
+        return Err("No .dylib binaries found inside .deb tweak package.".to_string());
+    }
+    Ok(dylibs)
 }

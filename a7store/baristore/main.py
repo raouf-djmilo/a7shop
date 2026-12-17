@@ -244,15 +244,28 @@ class Progress:
     command a Shortcut ran, and only while a-Shell takes it."""
     TOTAL = 100000
 
-    def __init__(self, on):
-        self.on, self.done, self.started, self.at = on, 0, time.monotonic(), 0.0
+    def __init__(self, on, min_pct=0):
+        self.on = on
+        self.done = max(0, min(int(min_pct) * 1000, self.TOTAL - 1000))
+        self.started = time.monotonic()
+        self.at = 0.0
 
-    def __call__(self, task=None):
+    def __call__(self, task=None, final=False):
         now = time.monotonic()
-        if not self.on or now - self.at < 1:
+        if not self.on:
             return
-        t = now - self.started
-        self.done = min(max(self.done + 1, int(self.TOTAL * t / (t + 30))), self.TOTAL - 1)
+        if not final and now - self.at < 1:
+            return
+        if final:
+            self.done = self.TOTAL
+        else:
+            t = now - self.started
+            pct = (task or {}).get("progress")
+            if isinstance(pct, int) and pct > 0:
+                target = max(self.done + 100, min(int(pct) * 1000, self.TOTAL - 1000))
+            else:
+                target = int(self.TOTAL * t / (t + 30))
+            self.done = min(max(self.done + 100, target), self.TOTAL - 1000)
         self.at = now
         step = (task or {}).get("step") or (task or {}).get("title") or ""
         self.on = ashell.progress(self.done, self.TOTAL, one_line(texts.tr(step)) if step else "")
@@ -282,13 +295,30 @@ def main(argv, restarted=False, kept=None):
     running = Running.load()
     if command == "daemon":
         from . import daemon as daemon_mod
-        progress = Progress(shortcut)
+        import json as _json
+        try:
+            min_pct = int(os.environ.get("A7PASS_BOOT_PCT", "0") or "0")
+        except ValueError:
+            min_pct = 0
+        initial_cmd = None
+        raw_cmd = os.environ.get("A7PASS_CMD_JSON", "").strip()
+        if raw_cmd:
+            try:
+                parsed_cmd = _json.loads(raw_cmd)
+                if isinstance(parsed_cmd, dict):
+                    initial_cmd = parsed_cmd
+            except Exception:
+                pass
+        progress = Progress(shortcut, min_pct=min_pct)
         progress()
         token = argv[1].strip()
         edge_url = argv[2].strip() if len(argv) > 2 else daemon_mod.DEFAULT_EDGE_URL
-        code = daemon_mod.run_daemon(token, edge_url, progress_cb=progress)
+        code = daemon_mod.run_daemon(token, edge_url, progress_cb=progress, initial_cmd=initial_cmd)
         if code == daemon_mod.NEEDS_SETUP:
             say(style(BOLD, "Complete one-time Pairing & Apple ID setup in A7Store..."))
+            if shortcut:
+                ashell._run(["openurl", "ashellmini://"], timeout=1.5)
+                return 0
             return serve(running, restarted, {} if kept is None else kept, skip_welcome=True)
         return code
     if command == "install":

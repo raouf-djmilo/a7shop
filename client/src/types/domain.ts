@@ -10,7 +10,8 @@ export type ProductCategory =
 export type FulfillmentType =
   | 'local_stock'
   | 'supplier_api'
-  | 'ios_cert_queue';
+  | 'ios_cert_queue'
+  | 'digital_asset';
 
 export type CertSource = 'byoc' | 'vault' | 'managed_basic' | 'managed_vip';
 
@@ -54,6 +55,20 @@ export interface ProductMetadata {
   region?: string;
   deliveryNote?: string;
   features?: string[];
+  sourceType?: 'codes' | 'document' | 'file' | 'ipa_app';
+  documentText?: string;
+  telegramFileId?: string;
+  fileName?: string;
+  fileSizeBytes?: number;
+  ipaUrl?: string;
+  ipaDeliveryMode?: 'install_only' | 'install_and_file';
+  assetUuid?: string;
+  r2Key?: string;
+  bundleId?: string;
+  version?: string;
+  allowFreeInstall?: boolean;
+  allowChatDownload?: boolean;
+  allowCloudSign?: boolean;
 }
 
 export interface Product {
@@ -78,6 +93,16 @@ export interface DeliveredPayload {
   keys?: string[];
   instructions?: string;
   supplierOrderId?: string;
+  sourceType?: 'codes' | 'document' | 'file' | 'ipa_app' | string;
+  documentText?: string;
+  telegramFileId?: string;
+  fileName?: string;
+  ipaUrl?: string;
+  ipaDeliveryMode?: 'install_only' | 'install_and_file' | string;
+  assetUuid?: string;
+  hasPrivateIpa?: boolean;
+  bundleId?: string;
+  version?: string;
 }
 
 export interface OrderRecord {
@@ -86,7 +111,7 @@ export interface OrderRecord {
   productId: number;
   productTitle: string;
   quantity: number;
-  paymentProvider: 'telegram_stars' | 'paypal';
+  paymentProvider: 'telegram_stars' | 'paypal' | 'free_claim';
   currency: 'XTR' | 'USD';
   amount: number;
   promoCode?: string | null;
@@ -95,6 +120,15 @@ export interface OrderRecord {
   deliveredPayload: DeliveredPayload | null;
   createdAt: string;
   deliveredAt: string | null;
+}
+
+export interface BotVaultFile {
+  id: string;
+  fileId: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  savedAt: number;
 }
 
 export interface SigningJob {
@@ -307,4 +341,55 @@ export interface ReferralSummary {
   totalQualified: number;
   totalPending: number;
   totalRejected: number;
+}
+
+export interface DeviceAppInfo {
+  bundleId: string;
+  name: string;
+  version: string;
+}
+
+export interface LiveContainerAppInfo {
+  folder: string;
+  bundleId: string;
+  name: string;
+  version: string;
+}
+
+export type PatcherTweakCategory = 'adblock' | 'media' | 'privacy' | 'ui' | 'other';
+
+export interface PatcherTweak {
+  id: number;
+  platformSlug: string;
+  slug: string;
+  name: string;
+  description: string;
+  category: PatcherTweakCategory;
+  tweakFilename: string;
+  tweakSizeBytes: number;
+  version: string;
+  defaultEnabled: boolean;
+  isActive: boolean;
+  sortOrder: number;
+}
+
+export interface PatcherPlatform {
+  id: number;
+  slug: string;
+  name: string;
+  bundleId: string;
+  bundleAliases: string[];
+  iconUrl: string | null;
+  brandColor: string;
+  hasBaseIpa: boolean;
+  baseSourceType: 'r2' | 'url' | 'none';
+  baseVersion: string | null;
+  baseSizeBytes: number;
+  highBanRisk: boolean;
+  riskNote: string | null;
+  isActive: boolean;
+  sortOrder: number;
+  tweaks: PatcherTweak[];
+  baseIpaR2Key?: string | null;
+  baseIpaUrl?: string | null;
 }

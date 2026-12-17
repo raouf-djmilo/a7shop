@@ -803,8 +803,9 @@ class App:
             s = self.i["setup"]
             return bool(s.get("paired") and (s.get("signed_in") or s.get("enterprise")))
 
-    def install_url(self, url, opts=None, reuse=None, signer=""):
+    def install_url(self, url, opts=None, reuse=None, signer="", icon_url=""):
         """Downloads a direct HTTPS .ipa URL and signs/installs it locally (A7Pass Bridge)."""
+        import urllib.request
         from . import icons
         clean = str(url or "").strip()
         if not clean.startswith(("https://", "http://")):
@@ -817,10 +818,31 @@ class App:
         )
         log("install: downloaded direct url in %.1f s" % (time.monotonic() - started))
         info = bundle.peek(ipa_path)
-        e = Installed(original_id=info.id, name=info.name, version=info.version, source_url=clean,
-                      ipa_path=ipa_path, icon_url=icons.ipa_icon_url(ipa_path))
         opts = opts or install.Options()
-        reuse = replacing(e, reuse or install.Reuse())
+        clean_icon = str(icon_url or "").strip()
+        if clean_icon.startswith("https://") and not opts.icon:
+            try:
+                self.step("Applying custom icon")
+                req = urllib.request.Request(
+                    clean_icon,
+                    headers={
+                        "User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+                        "Accept": "image/png,image/*,*/*",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=15) as resp:
+                    icon_bytes = resp.read(4 << 20)
+                if icon_bytes:
+                    opts.icon = icons.save_custom_icon(icon_bytes)
+            except Exception as exc:
+                log("install: custom icon skipped: %s" % exc)
+        display_name = opts.custom_name or info.name
+        e = Installed(original_id=info.id, name=display_name, version=info.version, source_url=clean,
+                      ipa_path=ipa_path, icon_url=icons.ipa_icon_url(ipa_path))
+        if opts.clone_mode:
+            reuse = reuse or install.Reuse()
+        else:
+            reuse = replacing(e, reuse or install.Reuse())
         done = self.sign_and_install(job, ipa_path, opts, reuse, e)
         return done + self.finish(job)
 

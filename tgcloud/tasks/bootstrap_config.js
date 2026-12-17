@@ -12,7 +12,7 @@
  * Keeps all sensitive runtime config in persistent `kv` (never committed to Git).
  */
 
-import { kv, cache } from 'sdk';
+import { api, kv, cache } from 'sdk';
 import { CACHE_KEYS, KV_KEYS } from '../lib/config.js';
 
 export default async function (input, _ctx) {
@@ -77,5 +77,20 @@ export default async function (input, _ctx) {
     updated.push('a7passShortcutUrl');
   }
 
+  if (input.syncCommands) {
+    await api.setMyCommands({
+      commands: [
+        { command: 'start', description: 'Open A7 Pass home & Mini App' },
+        { command: 'install', description: 'Install Free (No PC) & store apps' },
+        { command: 'sign', description: 'Cloud iOS Signer & UDID status' },
+        { command: 'generate', description: 'Generate & install OTA builds' },
+        { command: 'orders', description: 'View orders & re-send files' },
+        { command: 'help', description: 'Commands & quick guide' },
+      ],
+    });
+    updated.push('botCommands');
+  }
+
   console.info('bootstrap_config updated:', updated);
+  return { updated };
 }

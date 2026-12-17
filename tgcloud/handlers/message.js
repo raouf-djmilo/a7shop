@@ -2,14 +2,21 @@
  * Telegram Update Handler: `message` (`tgcloud/handlers/message.js`)
  *
  * Handles:
- * 1. `message.successful_payment` -> Atomic key claim & instant delivery via `fulfillPaidOrder`.
- * 2. `/start` -> Upserts user and presents the A7SHOP Liquid Glass Mini App launcher.
- * 3. `/orders` & `/help` -> Quick chat shortcuts.
+ * 1. `message.successful_payment` -> Atomic key/asset claim & instant delivery via `fulfillPaidOrder`.
+ * 2. Admin uploaded Documents / `.ipa` / Files -> Stored natively on Telegram servers (0 R2 usage)
+ *    and indexed in KV for 1-tap selection inside Admin Product Creator.
+ * 3. Slash Commands: `/start`, `/install`, `/sign`, `/generate` (`/gen`), `/orders`, `/help`.
  */
 
-import { api } from 'sdk';
-import { KV_KEYS, getSetting } from '../lib/config.js';
-import { getUserOrders, upsertUser, userExists } from '../lib/db-helpers.js';
+import { api, kv } from 'sdk';
+import {
+  sendGenerateMenu,
+  sendInstallMenu,
+  sendOrdersMenu,
+  sendSignMenu,
+} from '../lib/chat-menus.js';
+import { KV_KEYS, getSetting, randomHex } from '../lib/config.js';
+import { isAdminUser, upsertUser, userExists } from '../lib/db-helpers.js';
 import { escapeHtml, fulfillPaidOrder } from '../lib/payments/fulfillment.js';
 import { parseReferrerParam, recordPendingReferral } from '../lib/referrals.js';
 
@@ -31,6 +38,53 @@ export default async function (message, _ctx) {
       totalAmount: Number(sp.total_amount || 0),
     });
     return;
+  }
+
+  // 2. Admin sends any File / Document / `.ipa` directly to bot -> host natively in Telegram Vault
+  if (message.document && message.chat.type === 'private') {
+    const admin = await isAdminUser(tgUser.id);
+    if (admin) {
+      const doc = message.document;
+      const entry = {
+        id: `TGFILE-${randomHex(3).toUpperCase()}`,
+        fileId: String(doc.file_id),
+        fileName: String(doc.file_name || 'attachment'),
+        fileSize: Number(doc.file_size || 0),
+        mimeType: String(doc.mime_type || 'application/octet-stream'),
+        savedAt: Date.now(),
+      };
+      const kvKey = `admin_files:${Number(tgUser.id)}`;
+      const existing = (await kv.get(kvKey)) || [];
+      const next = [entry, ...(Array.isArray(existing) ? existing.filter((x) => x.fileId !== entry.fileId) : [])].slice(0, 15);
+      await kv.set(kvKey, next);
+
+      const miniAppUrl = await getSetting(KV_KEYS.MINI_APP_URL, null);
+      const mb = entry.fileSize ? `${(entry.fileSize / (1024 * 1024)).toFixed(2)} MB` : 'Telegram File';
+      await api.sendMessage({
+        chat_id: chatId,
+        parse_mode: 'HTML',
+        text:
+          `✅ <b>Saved to Telegram Product Vault</b>\n\n` +
+          `📄 <b>File:</b> <code>${escapeHtml(entry.fileName)}</code> (${mb})\n` +
+          `🆔 <b>Ref:</b> <code>${escapeHtml(entry.id)}</code>\n\n` +
+          `Open <b>Admin → Products</b> to attach this file to any product (0 Cloudflare storage used).`,
+        ...(miniAppUrl
+          ? {
+              reply_markup: {
+                inline_keyboard: [
+                  [
+                    {
+                      text: '🛡 Open Admin → Products',
+                      web_app: { url: `${String(miniAppUrl).replace(/\/+$/, '')}?startapp=tab_admin` },
+                    },
+                  ],
+                ],
+              },
+            }
+          : {}),
+      });
+      return;
+    }
   }
 
   const text = String(message.text || '').trim();
@@ -57,59 +111,64 @@ export default async function (message, _ctx) {
     }
 
     const miniAppUrl = await getSetting(KV_KEYS.MINI_APP_URL, null);
-
     const keyboard = [];
     if (miniAppUrl) {
       keyboard.push([
         {
-          text: '✨ Open A7SHOP — iOS Signer & Store',
+          text: '✨ Open A7 Pass',
           web_app: { url: String(miniAppUrl) },
         },
       ]);
     }
     keyboard.push([
-      { text: '📦 My Orders', callback_data: 'quick:orders' },
-      { text: '📱 UDID & Help', callback_data: 'quick:help' },
+      { text: '📲 Install', callback_data: 'quick:install' },
+      { text: '🔏 Sign', callback_data: 'quick:sign' },
+    ]);
+    keyboard.push([
+      { text: '⚡ Generate', callback_data: 'quick:generate' },
+      { text: '📦 Orders', callback_data: 'quick:orders' },
     ]);
 
     const greeting = escapeHtml(user.firstName || 'there');
     const udidLine = user.udid
       ? `📱 <b>UDID:</b> <code>${escapeHtml(user.udid.slice(0, 12))}...</code> (${escapeHtml(user.certStatus.toUpperCase())})`
-      : '📱 <b>UDID:</b> Not linked yet — tap <i>iOS Signer</i> inside the app.';
+      : '📱 <b>UDID:</b> Not linked yet — use /sign or open <b>iOS Signer</b>.';
 
     await api.sendMessage({
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `👋 <b>Welcome to A7SHOP, ${greeting}!</b>\n\n` +
-        `⚡️ <b>iOS Cloud IPA Signer:</b> Sign &amp; install any <code>.ipa</code> Over-The-Air with custom Name, Bundle ID, and tweak injection.\n` +
-        `🔑 <b>Instant Digital Vault:</b> Developer certificates, software licenses &amp; gaming keys delivered atomically via Telegram Stars.\n\n` +
-        `${udidLine}`,
+        `👋 <b>Welcome to A7 Pass, ${greeting}!</b>\n\n` +
+        `📲 <b>Install Apps:</b> Free (No PC) &amp; instant IPA / Digital Vault.\n` +
+        `🔏 <b>Cloud Signer:</b> Sign &amp; generate direct OTA links.\n` +
+        `${udidLine}\n\n` +
+        `Use /install, /sign, /generate or tap below:`,
       reply_markup: { inline_keyboard: keyboard },
     });
     return;
   }
 
+  if (cmd === '/install') {
+    await upsertUser(tgUser);
+    await sendInstallMenu(chatId);
+    return;
+  }
+
+  if (cmd === '/sign') {
+    await upsertUser(tgUser);
+    await sendSignMenu(chatId, tgUser.id);
+    return;
+  }
+
+  if (cmd === '/generate' || cmd === '/gen') {
+    await upsertUser(tgUser);
+    await sendGenerateMenu(chatId, tgUser.id);
+    return;
+  }
+
   if (cmd === '/orders') {
     await upsertUser(tgUser);
-    const recent = await getUserOrders(tgUser.id, 5);
-    if (recent.length === 0) {
-      await api.sendMessage({
-        chat_id: chatId,
-        text: 'You have no orders yet. Open A7SHOP to explore certificates & instant digital keys.',
-      });
-      return;
-    }
-
-    const lines = recent.map(
-      (o) =>
-        `• <b>${escapeHtml(o.orderCode)}</b> — ${escapeHtml(o.productTitle)} (${o.amount} ${o.currency}) [${escapeHtml(o.status)}]`
-    );
-    await api.sendMessage({
-      chat_id: chatId,
-      parse_mode: 'HTML',
-      text: `📦 <b>Recent Orders</b>\n\n${lines.join('\n')}\n\nOpen the Mini App → <b>Orders</b> tab to copy your keys anytime.`,
-    });
+    await sendOrdersMenu(chatId, tgUser.id);
     return;
   }
 
@@ -118,11 +177,12 @@ export default async function (message, _ctx) {
       chat_id: chatId,
       parse_mode: 'HTML',
       text:
-        `🛠 <b>A7SHOP Help</b>\n\n` +
-        `• <b>/start</b> — Launch the A7SHOP Mini App\n` +
-        `• <b>/orders</b> — View your 5 most recent orders\n` +
-        `• <b>Payments:</b> Powered natively by Telegram Stars (XTR) with instant atomic key delivery.\n` +
-        `• <b>iOS Signing:</b> Signed IPAs stay live for 24 hours before automatic R2 cleanup.`,
+        `🛠 <b>A7 Pass Commands</b>\n\n` +
+        `• <b>/start</b> — Open A7 Pass home menu\n` +
+        `• <b>/install</b> — Install Free (No PC) &amp; store apps\n` +
+        `• <b>/sign</b> — Check UDID, certificates &amp; Cloud OTA signer\n` +
+        `• <b>/generate</b> — View ready OTA links &amp; generate builds\n` +
+        `• <b>/orders</b> — View orders &amp; re-send files/keys in chat`,
     });
   }
 }

@@ -17,9 +17,58 @@ export interface ToastNotice {
   message: string;
 }
 
+interface CachedBootSnapshot {
+  user: UserProfile | null;
+  catalog: Product[];
+  maintenanceMode: boolean;
+  referralThreshold: number;
+}
+
+const BOOT_CACHE_KEY = 'a7pass_boot_cache_v1';
+
+function readBootCache(): CachedBootSnapshot | null {
+  try {
+    const raw = localStorage.getItem(BOOT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedBootSnapshot;
+    if (!parsed || !Array.isArray(parsed.catalog)) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeBootCache(snapshot: CachedBootSnapshot): void {
+  try {
+    const serialized = JSON.stringify(snapshot);
+    if (serialized.length < 400_000) {
+      localStorage.setItem(BOOT_CACHE_KEY, serialized);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function readStartTab(): { tab?: AppTab; signerSub?: 'cloud' | 'free' } {
+  const startParam = (
+    getTelegramWebApp()?.initDataUnsafe as { start_param?: string } | undefined
+  )?.start_param;
+  if (typeof startParam !== 'string') return {};
+  if (startParam === 'tab_signer_free') return { tab: 'signer', signerSub: 'free' };
+  if (startParam === 'tab_signer_cloud' || startParam === 'tab_signer') {
+    return { tab: 'signer', signerSub: 'cloud' };
+  }
+  if (startParam === 'tab_orders') return { tab: 'orders' };
+  if (startParam === 'tab_store') return { tab: 'store' };
+  if (startParam === 'tab_admin') return { tab: 'admin' };
+  return {};
+}
+
 interface AppState {
   theme: 'dark' | 'light';
   activeTab: AppTab;
+  signerInitialSubTab: 'cloud' | 'free' | null;
+  prefillSignerIpa: { url: string; name?: string; mode?: 'free' | 'cloud' } | null;
   bootstrapping: boolean;
   error: string | null;
 
@@ -42,6 +91,9 @@ interface AppState {
 
   setTheme: (theme: 'dark' | 'light') => void;
   setActiveTab: (tab: AppTab) => void;
+  openSignerWithIpa: (ipa: { url: string; name?: string; mode?: 'free' | 'cloud' }) => void;
+  clearPrefillSignerIpa: () => void;
+  clearSignerInitialSubTab: () => void;
   setSelectedCategory: (cat: ProductCategory | 'all') => void;
   setSearchQuery: (q: string) => void;
   setSelectedProduct: (product: Product | null) => void;
@@ -60,20 +112,24 @@ interface AppState {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const cachedBoot = readBootCache();
+const initialStart = readStartTab();
 
 export const useAppStore = create<AppState>((set, get) => ({
   theme: 'dark',
-  activeTab: 'store',
-  bootstrapping: true,
+  activeTab: initialStart.tab && initialStart.tab !== 'admin' ? initialStart.tab : 'store',
+  signerInitialSubTab: initialStart.signerSub ?? null,
+  prefillSignerIpa: null,
+  bootstrapping: !cachedBoot,
   error: null,
 
-  user: null,
-  catalog: [],
+  user: cachedBoot?.user ?? null,
+  catalog: cachedBoot?.catalog ?? [],
   orders: [],
   signingJobs: [],
   vaultCerts: [],
-  maintenanceMode: false,
-  referralThreshold: 10,
+  maintenanceMode: cachedBoot?.maintenanceMode ?? false,
+  referralThreshold: cachedBoot?.referralThreshold ?? 10,
 
   selectedCategory: 'all',
   searchQuery: '',
@@ -94,6 +150,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ activeTab: tab, selectedProduct: null });
     }
   },
+
+  openSignerWithIpa: (ipa) => {
+    haptics.selection();
+    set({
+      prefillSignerIpa: ipa,
+      signerInitialSubTab: ipa.mode ?? 'cloud',
+      activeTab: 'signer',
+      selectedProduct: null,
+    });
+  },
+
+  clearPrefillSignerIpa: () => set({ prefillSignerIpa: null }),
+  clearSignerInitialSubTab: () => set({ signerInitialSubTab: null }),
 
   setSelectedCategory: (selectedCategory) => {
     haptics.selection();
@@ -174,54 +243,50 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearToast: () => set({ toast: null }),
 
   bootstrap: async () => {
-    set({ bootstrapping: true, error: null });
+    if (!cachedBoot && !get().user) {
+      set({ bootstrapping: true, error: null });
+    } else {
+      set({ error: null });
+    }
     try {
-      const [boot, ordersRes, jobsRes, vaultRes] = await Promise.all([
-        callServerless('getBootstrap', {}),
-        callServerless('getUserOrders', { limit: 30 }),
-        callServerless('getSigningJobs', { limit: 15 }),
-        callServerless('getUserCertificates', {}).catch(() => ({ certificates: [] })),
-      ]);
-
-      let activeUser = boot.user;
-
-      // Closed-loop UDID verification: detect `startapp=udid_<nonce>` deep link from iOS Safari
-      const startParam = (
-        getTelegramWebApp()?.initDataUnsafe as { start_param?: string } | undefined
-      )?.start_param;
-
-      if (typeof startParam === 'string' && startParam.startsWith('udid_')) {
-        try {
-          const verified = await callServerless('completeUdidVerification', {
-            nonce: startParam,
-          });
-          activeUser = verified.user;
-          if (verified.synced) {
-            get().showToast(
-              'success',
-              `Verified ${verified.user.deviceModel || 'iPhone'}${verified.user.iosVersion ? ` • ${verified.user.iosVersion}` : ''}!`
-            );
-          }
-        } catch {
-          // Nonce already claimed or expired; ignore cleanly
-        }
-      }
+      const boot = await callServerless('getBootstrap', {});
+      const startInfo = readStartTab();
+      const nextTab =
+        startInfo.tab === 'admin' && boot.user.isAdmin
+          ? 'admin'
+          : get().activeTab;
 
       set({
-        user: activeUser,
+        user: boot.user,
         catalog: boot.catalog,
         maintenanceMode: boot.maintenanceMode,
         referralThreshold: boot.referralThreshold ?? 10,
-        orders: ordersRes.orders,
-        signingJobs: jobsRes.jobs,
-        vaultCerts: vaultRes.certificates,
+        activeTab: nextTab,
         bootstrapping: false,
       });
+
+      writeBootCache({
+        user: boot.user,
+        catalog: boot.catalog,
+        maintenanceMode: boot.maintenanceMode,
+        referralThreshold: boot.referralThreshold ?? 10,
+      });
+
+      // Load secondary tabs non-blocking in parallel after UI is already interactive
+      void Promise.allSettled([
+        callServerless('getUserOrders', { limit: 30 }).then((r) => set({ orders: r.orders })),
+        callServerless('getSigningJobs', { limit: 15 }).then((r) => set({ signingJobs: r.jobs })),
+        callServerless('getUserCertificates', {}).then((r) =>
+          set({ vaultCerts: r.certificates })
+        ),
+      ]);
     } catch (err) {
-      set({
-        error: err instanceof Error ? err.message : 'Failed to initialize A7SHOP',
-        bootstrapping: false,
-      });
+      if (!get().user) {
+        set({
+          error: err instanceof Error ? err.message : 'Failed to initialize A7 Pass',
+          bootstrapping: false,
+        });
+      }
     }
   },
 

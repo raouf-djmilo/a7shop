@@ -36,7 +36,7 @@ RUN git clone --depth 1 https://github.com/zhlynn/zsign.git . \
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl openssl libssl3 zlib1g \
+      ca-certificates curl openssl libssl3 zlib1g binutils xz-utils zstd unzip zip \
     && mkdir -p /etc/a7shop/wwdr \
     && curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer -o /tmp/wwdr3.cer \
     && curl -fsSL https://www.apple.com/certificateauthority/AppleWWDRCAG4.cer -o /tmp/wwdr4.cer \

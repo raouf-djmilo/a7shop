@@ -63,6 +63,7 @@ async fn main() {
 
     let protected_v1 = Router::new()
         .route("/sign", post(signer::handle_sign_job))
+        .route("/patch", post(signer::handle_patch_job))
         .route("/ocsp/check", post(ocsp::handle_ocsp_check))
         .route("/certs/verify-and-ingest", post(ocsp::handle_verify_and_ingest))
         .route("/profile/sign", post(ocsp::handle_sign_mobileconfig))

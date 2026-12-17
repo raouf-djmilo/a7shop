@@ -81,7 +81,7 @@ export function InviteEarnSheet({
   const handleShareTelegram = () => {
     haptics.impact('medium');
     const shareText =
-      'Sign & install iOS .ipa apps Over-The-Air on A7SHOP! Join with my invite link and verify your iPhone:';
+      'Sign & install iOS .ipa apps Over-The-Air on A7 Pass! Join with my invite link and verify your iPhone:';
     const shareUrl = `https://t.me/share/url?url=${encodeURIComponent(referralLink)}&text=${encodeURIComponent(shareText)}`;
     openTelegramShareLink(shareUrl);
   };

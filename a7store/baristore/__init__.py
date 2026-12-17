@@ -2,7 +2,7 @@
 for iPhone and iPad that pairs with the device it runs on, signs apps with a free
 Apple ID and installs them locally — pre-loaded with A7SHOP Official Repo."""
 
-VERSION = "1.5.1"
+VERSION = "1.5.5"
 
 # Upstream reference (MIT License); A7Store updates from A7SHOP Cloudflare Edge.
 REPOSITORY = "barismd/BariStore"
