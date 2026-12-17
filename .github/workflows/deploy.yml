@@ -32,13 +32,13 @@ jobs:
     name: Verify Build & Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -78,7 +78,7 @@ jobs:
       edge_worker: ${{ steps.filter.outputs.edge_worker }}
       tgcloud: ${{ steps.filter.outputs.tgcloud }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
 
@@ -108,13 +108,13 @@ jobs:
     if: needs.changes.outputs.a7store == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
@@ -164,9 +164,9 @@ jobs:
     if: needs.changes.outputs.edge_worker == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -201,9 +201,9 @@ jobs:
     if: needs.changes.outputs.tgcloud == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
 
@@ -215,6 +215,13 @@ jobs:
             echo "::notice::Skipping tgcloud deploy because TGCLOUD_TOKEN secret is not configured yet."
             exit 0
           fi
+          case "$TGCLOUD_TOKEN" in
+            app*:*) ;;
+            *)
+              echo "::error::TGCLOUD_TOKEN must be the Serverless CLI Access Token (format: app<id>:<secret>), NOT the regular BotFather token. Get it from @BotFather -> your bot -> Serverless -> CLI Access -> Access token (or your local .tgcloud/credentials file)."
+              exit 1
+              ;;
+          esac
           npm ci
           npm --prefix client ci
           npm --prefix client run build

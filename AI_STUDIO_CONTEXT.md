@@ -74,4 +74,4 @@ Tables (SQLite with `PRAGMA foreign_keys = OFF`):
 ### Required GitHub Repository Secrets (1-Time Setup in GitHub → Settings → Secrets → Actions)
 - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with **Workers Scripts: Edit** + **Workers R2 Storage: Edit**
 - `CLOUDFLARE_ACCOUNT_ID` — Your Cloudflare Account ID
-- `TGCLOUD_TOKEN` — Your `@A7Pass_bot` Telegram bot token used by `@tgcloud/cli`
+- `TGCLOUD_TOKEN` — Your **`tgcloud` Serverless CLI Access Token** (format **`app9236479976:<secret>`**, from `@BotFather → your bot → Serverless → CLI Access → Access token`, NOT the regular Bot API token)
