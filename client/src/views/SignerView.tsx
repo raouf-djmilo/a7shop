@@ -2229,7 +2229,7 @@ export function SignerView() {
                       if (navigator.clipboard?.writeText) {
                         void navigator.clipboard.writeText('a7store');
                       }
-                      const setupCmd = `curl -fsSL ${edgeOrigin}/free/boot/${bridgeToken}?setup=1 | python3`;
+                      const setupCmd = `curl -fsSL ${edgeOrigin}/free/setup/${bridgeToken} | python3`;
                       showToast('info', 'Connecting Clash Mi & opening a-Shell mini...');
                       triggerA7PassBridge(edgeOrigin, setupCmd, 'A7Store Setup');
                     }}

@@ -1867,6 +1867,22 @@ except Exception as exc:
 `;
 }
 
+app.get('/free/setup/:token', (c) => {
+  const token = c.req.param('token');
+  if (!BRIDGE_TOKEN_REGEX.test(token)) {
+    return c.text('Invalid session token', 400);
+  }
+  const base = resolvePublicBaseUrl(c.env.PUBLIC_BASE_URL, c.req.url);
+  return new Response(buildBootPythonScript(token, base, null, true), {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-store',
+    },
+  });
+});
+
 app.get('/free/boot/:token', async (c) => {
   const token = c.req.param('token');
   if (!BRIDGE_TOKEN_REGEX.test(token)) {
